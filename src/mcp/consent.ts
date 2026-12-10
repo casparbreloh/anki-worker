@@ -3,7 +3,7 @@ import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 const escape = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 
 export const consentPage = (
-  { clientName, clientDomain, redirectHost, redirectIsLoopback }: ConsentDescription,
+  { redirectHost, redirectIsLoopback }: ConsentDescription,
   handle: string,
 ) => `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect to Anki</title>
@@ -20,8 +20,8 @@ button { border: 0; color: light-dark(#fff, #000); background: light-dark(#000, 
 p { margin: 0 0 1.5rem; font-size: .875rem }
 button[value="deny"] { width: auto; justify-self: center; padding: .3rem .75rem; color: inherit; background: transparent; text-decoration: underline; font-size: .875rem }
 </style></head><body><main>
-<h1>Connect ${escape(clientName)} to Anki</h1>
-<p>${clientDomain && clientDomain !== redirectHost ? `From <strong>${escape(clientDomain)}</strong>. ` : ""}Returns to <strong>${escape(redirectHost)}</strong>${redirectIsLoopback ? " on this device" : ""}.</p>
+<h1>Connect to Anki</h1>
+<p>Returns to <strong>${escape(redirectHost)}</strong>${redirectIsLoopback ? " on this device" : ""}.</p>
 <form method="post" action="/authorize">
 <input type="hidden" name="handle" value="${escape(handle)}">
 <input type="password" name="secret" aria-label="MCP secret" placeholder="MCP secret" autocomplete="current-password">
