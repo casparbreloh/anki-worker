@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { Miniflare } from "miniflare";
+import { afterAll, beforeAll, test } from "vite-plus/test";
 import { checkOAuth } from "./oauth.mjs";
 
 const directory = await mkdtemp(join(tmpdir(), "anki-worker-"));
@@ -94,31 +95,35 @@ async function checkInterruptedSync(url) {
   const staged = await post("applyGraves", { chunk: { cards: [], notes: [note], decks: [] } });
   assert.equal(staged.status, 200);
 }
-try {
-  const binary = process.env.ANKI_TEST_BINARY;
-  if (binary) {
-    const list = execFileSync(binary, ["--list"], { encoding: "utf8" });
-    const cases = Array.from(
-      list.matchAll(/^(sync::(?:collection|media)::tests::\w+): test$/gm),
-      (m) => m[1],
-    );
-    if (cases.length === 0) throw new Error("Binary contains no Anki sync tests");
-    const failures = [];
-    for (const name of cases) {
-      try {
-        await withWorker(join(directory, name.replaceAll("::", "-")), (url) =>
-          run(binary, ["--exact", name], {
-            TEST_ENDPOINT: url,
-            TEST_AUTH: `anki:${secret}:${key}`,
-          }),
-        );
-      } catch {
-        failures.push(name);
-      }
+beforeAll(() => run("vp", ["build"]));
+afterAll(() => rm(directory, { recursive: true, force: true }));
+
+const binary = process.env.ANKI_TEST_BINARY;
+test.skipIf(!binary)("upstream sync tests", async () => {
+  const list = execFileSync(binary, ["--list"], { encoding: "utf8" });
+  const cases = Array.from(
+    list.matchAll(/^(sync::(?:collection|media)::tests::\w+): test$/gm),
+    (m) => m[1],
+  );
+  if (cases.length === 0) throw new Error("Binary contains no Anki sync tests");
+  const failures = [];
+  for (const name of cases) {
+    try {
+      await withWorker(join(directory, name.replaceAll("::", "-")), (url) =>
+        run(binary, ["--exact", name], {
+          TEST_ENDPOINT: url,
+          TEST_AUTH: `anki:${secret}:${key}`,
+        }),
+      );
+    } catch {
+      failures.push(name);
     }
-    if (failures.length) throw new Error("Upstream tests failed: " + failures.join(", "));
   }
-  await withWorker(join(directory, "mcp"), (url) =>
+  if (failures.length) throw new Error("Upstream tests failed: " + failures.join(", "));
+});
+
+test("OAuth and MCP", () =>
+  withWorker(join(directory, "mcp"), (url) =>
     checkOAuth(url, mcpSecret, secret, (token) =>
       run("uv", ["run", "--script", "test/mcp_client.py", url, directory], {
         ANKI_SECRET: secret,
@@ -126,7 +131,9 @@ try {
         OAUTH_ACCESS_TOKEN: token,
       }),
     ),
-  );
+  ));
+
+test("native sync", async () => {
   for (const phase of ["seed", "sync", "restore"]) {
     await withWorker(join(directory, "workerd"), async (url) => {
       if (phase === "restore") {
@@ -143,6 +150,4 @@ try {
       if (phase === "sync") await checkInterruptedSync(url);
     });
   }
-} finally {
-  await rm(directory, { recursive: true, force: true });
-}
+});
