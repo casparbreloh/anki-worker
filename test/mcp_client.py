@@ -39,7 +39,9 @@ async def main():
             assert (await http.post(endpoint, headers=headers)).status_code == 401
         http.headers["Authorization"] = f"Bearer {os.environ['OAUTH_ACCESS_TOKEN']}"
         assert (
-            await http.post(endpoint, headers={"Origin": "https://other.invalid"})
+            await http.post(
+                endpoint, content=b"{}", headers={"Origin": "https://other.invalid"}
+            )
         ).status_code == 403
         assert (
             await http.post(endpoint, content=b" " * (1024 * 1024 + 1))
