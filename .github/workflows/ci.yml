@@ -31,6 +31,8 @@ jobs:
             args: [--frozen-lockfile]
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          cache-dependency-glob: test/*.py
 
       - name: Check
         run: vp exec effect-tsgo vp check --deny-warnings
