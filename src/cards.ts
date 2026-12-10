@@ -1,7 +1,6 @@
 import { Schema } from "effect";
 import { defineTool } from "./tool.ts";
 
-/** Anki restores a suspended or buried card's queue from its type and due date. */
 export function restoredQueue(type: number, due: number) {
   if (type === 1 || type === 3) return due > 1_000_000_000 ? 1 : 3;
   return type === 2 ? 2 : 0;

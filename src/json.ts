@@ -1,4 +1,3 @@
-// Anki field and template IDs are signed 64-bit integers on the JSON wire.
 export const parseSyncJson = (text: string): unknown =>
   JSON.parse(text, (_key: string, value: unknown, context: { source?: string }) =>
     typeof value === "number" &&

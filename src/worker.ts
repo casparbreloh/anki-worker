@@ -67,7 +67,6 @@ export class Collection extends DurableObject<Env> {
 
   private openCollection(sql: Engine) {
     const bytes = this.store.read();
-    // The bundled schema-18 seed was created by Anki 26.11 with an empty profile.
     const db = new sql.Database(
       bytes ??
         zstdDecompressSync(
@@ -95,9 +94,7 @@ export class Collection extends DurableObject<Env> {
       try {
         db = new sql.Database(input);
         info = metadata(db);
-        // Verify every b-tree before atomically replacing the last good collection.
         if (db.rows("PRAGMA integrity_check(1)")[0]?.[0] !== "ok") throw new Error();
-        // A valid SQLite file can still be missing Anki's required tables.
         db.run(
           "SELECT 1 FROM notes, cards, col, revlog, graves, config, tags, decks, deck_config, notetypes, templates, fields LIMIT 0",
         );
@@ -149,8 +146,6 @@ export class Collection extends DurableObject<Env> {
   private async executeTool<S extends Schema.Top>(tool: AnkiTool<S>, input: S["Type"]) {
     if ("runMedia" in tool) return tool.runMedia(this.ctx.storage, this.env.MEDIA, input);
     const sql = await engine();
-    // Read, edit and publish synchronously on the collection owner. A failed
-    // batch only changes this private copy. Readers see the last committed version.
     const db = this.openCollection(sql);
     try {
       const changes = () => db.rows("SELECT total_changes()")[0]?.[0];
@@ -159,7 +154,6 @@ export class Collection extends DurableObject<Env> {
       if (tool.write && changes() !== before) {
         db.run("UPDATE col SET usn=usn+1, mod=max(mod+1, ?) WHERE id=1", [Date.now()]);
         this.store.save(db.export(), metadata(db));
-        // A phone mid-sync must retry from this commit instead of overwriting it.
         this.endSession();
       }
       return result;

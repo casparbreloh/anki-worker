@@ -1,8 +1,3 @@
-// Just enough proto3 to read and write the config blobs Anki keeps in schema 18 tables.
-// Message layouts mirror proto/anki/{decks,deck_config,notetypes}.proto from Anki 26.11.
-// The wire format itself is @bufbuild/protobuf's BinaryReader/BinaryWriter; this file
-// only maps those descriptors onto them. Fields are written in ascending field number
-// order like prost-derive; unknown fields are skipped on decode, as prost does.
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 
 type Scalar = "bool" | "uint32" | "int32" | "int64" | "sint32" | "float" | "string" | "bytes";
@@ -11,7 +6,6 @@ interface Field {
   readonly no: number;
   readonly type: Scalar | Message;
   readonly repeated?: boolean;
-  /** Explicit presence (`optional` scalars and message fields): absent is `undefined`. */
   readonly optional?: boolean;
 }
 export interface Message {
@@ -65,7 +59,6 @@ const FilteredDeck = message(
   f(5, "previewHardSecs", "uint32"),
   f(6, "previewGoodSecs", "uint32"),
 );
-/** Deck.KindContainer: a oneof, so exactly one of these is set. */
 export const DeckKind = message(
   f(1, "normal", NormalDeck, optional),
   f(2, "filtered", FilteredDeck, optional),
@@ -162,8 +155,6 @@ export const TemplateConfig = message(
   f(255, "other", "bytes"),
 );
 
-// Decoding ----------------------------------------------------------------------
-
 export type Decoded = Record<string, unknown>;
 
 const defaultOf = (field: Field): unknown => {
@@ -181,7 +172,6 @@ const defaultOf = (field: Field): unknown => {
   }
 };
 
-/** int64 values beyond 2^53 (eg random field ids) stay BigInt so nothing is rounded. */
 const int64 = (n: bigint) =>
   n > BigInt(Number.MAX_SAFE_INTEGER) || n < BigInt(Number.MIN_SAFE_INTEGER) ? n : Number(n);
 
@@ -207,7 +197,6 @@ function readScalar(reader: BinaryReader, type: Scalar): unknown {
     case "float":
       return reader.float();
     case "string":
-      // prost rejects invalid UTF-8 rather than substituting U+FFFD.
       return reader.string(true);
     case "bytes":
       return reader.bytes().slice();
@@ -233,7 +222,6 @@ export function decode(spec: Message, bytes: Uint8Array): Decoded {
         typeof type === "string" ? readScalar(reader, type) : decode(type, reader.bytes()),
       );
     } else if (wire === WireType.LengthDelimited && typeof type === "string") {
-      // Packed numeric scalars; repeated fields accept packed and unpacked input alike.
       const packed = new BinaryReader(reader.bytes());
       while (packed.pos < packed.len) values.push(readScalar(packed, type));
     } else {
@@ -245,8 +233,6 @@ export function decode(spec: Message, bytes: Uint8Array): Decoded {
   return out;
 }
 
-// Encoding ----------------------------------------------------------------------
-
 const isDefault = (type: Scalar, value: unknown) =>
   type === "bytes"
     ? (value as Uint8Array).length === 0
@@ -256,7 +242,6 @@ function writeScalar(writer: BinaryWriter, type: Scalar, value: unknown) {
   switch (type) {
     case "bool":
       return writer.bool(Boolean(value));
-    // 32-bit integers wrap like `as u32` / `as i32`, rather than throwing.
     case "uint32":
       return writer.uint32((value as number) >>> 0);
     case "int32":
@@ -266,7 +251,6 @@ function writeScalar(writer: BinaryWriter, type: Scalar, value: unknown) {
     case "int64":
       return writer.int64(value as number | bigint);
     case "float":
-      // Out-of-range values round to infinity like `as f32`, rather than throwing.
       return writer.float(Math.fround(value as number));
     case "string":
       return writer.string(value as string);
@@ -286,7 +270,6 @@ function writeMessage(writer: BinaryWriter, spec: Message, value: Decoded) {
       const items = (v ?? []) as unknown[];
       if (!items.length) continue;
       if (wire !== WireType.LengthDelimited) {
-        // proto3 packs repeated numeric scalars.
         writer.tag(field.no, WireType.LengthDelimited).fork();
         for (const item of items) writeScalar(writer, type as Scalar, item);
         writer.join();

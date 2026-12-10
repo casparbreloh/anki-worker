@@ -2,7 +2,6 @@
 # requires-python = ">=3.11,<3.15"
 # dependencies = ["anki==26.11", "mcp==2.3.0", "zstandard"]
 # ///
-"""Exercise a real MCP client and a native Anki client against the same Worker."""
 
 import asyncio
 import base64
@@ -81,7 +80,6 @@ async def exercise(client, http):
     assert required == {tool.name for tool in listed}
     assert all(tool.input_schema["type"] == "object" for tool in listed)
 
-    # New server with no prior upload: the stock catalog must be usable.
     catalog = await call(client, "get_collection", {})
     assert "Basic" in str(catalog) and "Default" in str(catalog)
     assert all("css" not in model for model in catalog["noteTypes"])
@@ -170,7 +168,6 @@ async def exercise_notes(client, col, sync, anki_post):
         }
 
     assert len(await find(text="Desktop seed")) == 1
-    # A rejected batch must roll back earlier items and leave the in-flight phone sync usable.
     assert (await anki_post("start", {"minUsn": 0, "lnewer": False})).status_code == 200
     await call(
         client,
@@ -269,7 +266,6 @@ async def exercise_catalog(client, col, sync):
     assert col.decks.by_name("Study::Topics")["id"] == decks["Agent::Topics"]["id"]
     preset = col.decks.get_config(1)
     assert (preset["new"]["perDay"], preset["rev"]["perDay"]) == (33, 123)
-    # ModelManager.get() caches Python dictionaries across background sync.
     model = json.loads(col._backend.get_notetype_legacy(model["id"]))
     assert (
         model["css"] == css

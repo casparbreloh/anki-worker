@@ -1,7 +1,3 @@
-// Workers forbid compiling Wasm at runtime, but SQLite Wasm compiles a tiny module for
-// every JS callback it installs into the function table (startup hooks, collations, …).
-// This plugin precompiles those trampolines into one static module, emitted as
-// trampolines.wasm, and patches the library to instantiate it instead of compiling.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Plugin } from "vite-plus";
@@ -9,7 +5,6 @@ import type { Plugin } from "vite-plus";
 const library = /@sqlite\.org\/sqlite-wasm\/dist\/sqlite3-bundler-friendly-[\w-]+\.mjs$/;
 const compile =
   'return new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(wasmCode)), { e: { f: func } }).exports["f"];';
-// Browser-only VFSes probe OPFS/localStorage at startup and log warnings in Workers.
 const config = "globalThis.sqlite3ApiConfig ?? {}";
 const disabled =
   '{ disable: { vfs: { kvvfs: true, opfs: true, "opfs-vfs": true, "opfs-wl": true, "opfs-sahpool": true } } }';
@@ -24,7 +19,6 @@ const type: Record<string, number> = {
   d: 0x7c,
 };
 
-/** "i(pis)" -> "i(iii)": signatures with the same Wasm function type share a trampoline. */
 const normalize = (sig: string) => sig.replace(/[pPs]/g, "i");
 
 const bytes = (s: string) => [s.length, ...new TextEncoder().encode(s)];
@@ -39,7 +33,6 @@ function leb(n: number) {
   return out;
 }
 
-/** One module importing `e.<sig>` and re-exporting it as `<sig>`, for every signature. */
 function trampolines(signatures: string[]) {
   const types = signatures.map((sig) => {
     const [, result, params] = /^(\w)\((\w*)\)$/.exec(sig)!;
@@ -76,8 +69,6 @@ export function sqliteWorkerd(): Plugin {
       if (!library.test(id)) return;
       if (!code.includes(compile) || !code.includes(config))
         this.error("SQLite Wasm changed its internals; revisit sqlite-workerd.ts");
-      // Every callback signature literal in the JS and in the C struct descriptions of the
-      // Wasm binary it ships with; anything missed fails loudly when installed.
       const sqlite = readFileSync(join(dirname(id), "sqlite3.wasm"));
       if (!sqlite.equals(readFileSync("public/sqlite.wasm")))
         this.error("Refresh public/sqlite.wasm from the pinned @sqlite.org/sqlite-wasm package");

@@ -1,4 +1,3 @@
-// Anki schema 18 indexes names using the unicase collation.
 import sqlite3InitModule, { type SqlValue as NativeValue } from "@sqlite.org/sqlite-wasm";
 import wasm from "./sqlite.wasm";
 import { compareUnicase } from "./unicase.ts";
@@ -50,8 +49,6 @@ function bind(sqlite3: Sqlite3): Engine {
       try {
         if (bytes?.length) {
           const copy = new Uint8Array(bytes);
-          // Anki stores collections in WAL mode; deserialized databases need the legacy
-          // journal header bytes. Anki switches back to WAL when it opens the file.
           if (copy.length > 19 && copy[18] === 2 && copy[19] === 2) copy[18] = copy[19] = 1;
           const pointer = heap.allocFromTypedArray(copy);
           db.checkRc(

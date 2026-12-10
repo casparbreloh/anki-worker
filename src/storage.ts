@@ -9,8 +9,6 @@ interface Manifest {
 const block = 128 * 1024;
 const pageKey = (offset: number) => "collection/" + offset;
 
-// Each committed database spans multiple KV values. The manifest and changed blocks
-// commit in the same SQLite transaction, including during a full replacement.
 export class CollectionStore {
   constructor(private readonly storage: DurableObjectStorage) {}
 
@@ -41,7 +39,6 @@ export class CollectionStore {
         const part = bytes.subarray(offset, offset + block);
         const key = pageKey(offset);
         const prior = previous && offset < previous.bytes ? kv.get<Uint8Array>(key) : undefined;
-        // Structured serialization includes a typed view’s entire backing buffer.
         if (!prior || Buffer.compare(prior, part) !== 0) kv.put(key, new Uint8Array(part));
       }
       for (

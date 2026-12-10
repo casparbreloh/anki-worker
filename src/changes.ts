@@ -1,10 +1,3 @@
-// Server half of /sync/applyChanges: notetypes, decks, deck config, tags and collection
-// config, exchanged as Anki's legacy "schema 11" JSON. Ported from Anki 26.11
-// rslib/src/sync/collection/changes.rs, the schema11.rs converters for decks, deck config
-// and notetypes, and the storage SQL they call. The JSON readers follow the serde
-// attributes upstream: missing required keys and wrongly typed strict keys reject the
-// whole request, `default_on_invalid` keys fall back like upstream, and keys the server
-// does not know are kept in each object's `other` JSON so they round-trip.
 import { Schema } from "effect";
 import { parseSyncJson, stringifySyncJson } from "./json.ts";
 import * as P from "./proto.ts";
@@ -13,8 +6,6 @@ import type { Database, SqlValue } from "./snapshot.ts";
 
 type Json = unknown;
 type JsonObject = Record<string, Json>;
-
-// Wire envelope ---------------------------------------------------------------
 
 const UnchunkedChanges = Schema.Struct({
   models: Schema.Array(Schema.Unknown),
@@ -29,7 +20,6 @@ const fail = (message: string): never => {
   throw new Invalid(message);
 };
 
-/** JSON.parse already rounded integers beyond 2^53; refuse rather than store them. */
 function assertLossless(value: Json, path: string) {
   if (typeof value === "number") {
     if (Number.isInteger(value) && !Number.isSafeInteger(value))
@@ -45,8 +35,6 @@ const parseJson = (text: string, path: string): Json => {
   assertLossless(value, path);
   return value;
 };
-
-// serde-equivalent field readers ---------------------------------------------
 
 type Read<T> = (value: Json) => T;
 
@@ -65,11 +53,9 @@ const u8 = integer(0, 0xff);
 const u16 = integer(0, 0xffff);
 const u32 = integer(0, 0xffffffff);
 const i32 = integer(-0x80000000, 0x7fffffff);
-/** Database ids, timestamps and USNs: must also be exact JavaScript numbers. */
 const safeInt = integer(Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 const minI64 = -(2n ** 63n);
 const maxI64 = 2n ** 63n - 1n;
-/** i64 kept in protobuf blobs: unsafe values stay BigInt. */
 const i64: Read<number | bigint> = (v) => {
   if (typeof v === "bigint") {
     if (v < minI64 || v > maxI64) fail("expected i64");
@@ -77,7 +63,6 @@ const i64: Read<number | bigint> = (v) => {
   }
   return safeInt(v);
 };
-/** serde_json deserialises f32 from any JSON number. */
 const f32: Read<number> = (v) => (typeof v === "number" ? Math.fround(v) : fail("expected number"));
 const array =
   <T>(item: Read<T>): Read<T[]> =>
@@ -87,15 +72,12 @@ const nullable =
   <T>(item: Read<T>): Read<T | undefined> =>
   (v) =>
     v === null ? undefined : item(v);
-/** serde_aux deserialize_number_from_string for i64. */
 const numberFromString: Read<number | bigint> = (v) =>
   typeof v === "string" && /^[+-]?\d+$/.test(v) ? i64(BigInt(v)) : i64(v);
-/** The same for ids and timestamps that live in SQL columns. */
 const idFromString: Read<number> = (v) => {
   const n = numberFromString(v);
   return typeof n === "number" ? n : fail("id exceeds JavaScript precision");
 };
-/** serde_aux deserialize_bool_from_anything. */
 const boolFromAnything: Read<boolean> = (v) => {
   if (typeof v === "boolean") return v;
   if (v === 1 || v === "1" || v === "true") return true;
@@ -107,22 +89,18 @@ const oneOf =
   (v) =>
     allowed.includes(v as number) ? (v as number) : fail(`expected one of ${allowed.join(", ")}`);
 
-/** Plain field (no `default`): missing is an error, except `Option` fields which read as None. */
 const req = <T>(o: JsonObject, key: string, read: Read<T>): T => {
   if (!(key in o)) fail(`missing field ${key}`);
   return within(key, () => read(o[key]));
 };
 const opt = <T>(o: JsonObject, key: string, read: Read<T>): T | undefined =>
   o[key] === undefined || o[key] === null ? undefined : within(key, () => read(o[key]));
-/** `#[serde(default)]`. */
 const def = <T>(o: JsonObject, key: string, read: Read<T>, fallback: T): T =>
   key in o ? within(key, () => read(o[key])) : fallback;
-/** `#[serde(deserialize_with = "default_on_invalid")]` without `default`: must be present. */
 const lenient = <T>(o: JsonObject, key: string, read: Read<T>, fallback: T): T => {
   if (!(key in o)) fail(`missing field ${key}`);
   return orDefault(read, o[key], fallback);
 };
-/** `#[serde(default, deserialize_with = "default_on_invalid")]`. */
 const lenientDef = <T>(o: JsonObject, key: string, read: Read<T>, fallback: T): T =>
   key in o ? orDefault(read, o[key], fallback) : fallback;
 const orDefault = <T>(read: Read<T>, value: Json, fallback: T): T => {
@@ -142,20 +120,15 @@ const within = <T>(key: string, run: () => T): T => {
     throw error;
   }
 };
-/** serde `#[serde(flatten)] other: HashMap<String, Value>`. */
 const otherKeys = (o: JsonObject, known: ReadonlySet<string>): JsonObject =>
   Object.fromEntries(Object.entries(o).filter(([k]) => !known.has(k)));
-
-// Rust numeric casts and f32 output -------------------------------------------
 
 const wrapI32 = (n: number | bigint) => Number(BigInt.asIntN(32, BigInt(n)));
 const wrapU32 = (n: number) => Number(BigInt.asUintN(32, BigInt(n)));
 const wrapU16 = (n: number) => n & 0xffff;
 const wrapU8 = (n: number) => n & 0xff;
-/** `f32 as u32` / `as u16` saturate and map NaN to 0. */
 const saturate = (n: number, max: number) =>
   Number.isNaN(n) ? 0 : Math.min(max, Math.max(0, Math.trunc(n)));
-/** serde_json writes f32 with the shortest digits that round-trip; non-finite as null. */
 function f32Json(value: number): number | null {
   const x = Math.fround(value);
   if (!Number.isFinite(x)) return null;
@@ -167,13 +140,10 @@ function f32Json(value: number): number | null {
 }
 const f32sJson = (values: unknown) => (values as number[]).map(f32Json);
 
-// `other` JSON blobs -----------------------------------------------------------
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const otherToBytes = (other: JsonObject) =>
   Object.keys(other).length ? encoder.encode(stringifySyncJson(other)) : new Uint8Array();
-/** parse_other_fields(): unreadable JSON is dropped upstream too, but we refuse instead. */
 function parseOther(bytes: unknown, reserved: ReadonlySet<string>): JsonObject {
   const raw = bytes as Uint8Array;
   if (!raw.length) return {};
@@ -181,15 +151,11 @@ function parseOther(bytes: unknown, reserved: ReadonlySet<string>): JsonObject {
   if (!isObject(parsed)) throw new Error("Stored extra JSON is not an object");
   return otherKeys(parsed, reserved);
 }
-/** Later keys win, so known fields override stray duplicates kept in `other`. */
 const withOther = (other: JsonObject, known: JsonObject) => ({ ...other, ...known });
-
-// Names -------------------------------------------------------------------------
 
 const isAsciiControl = (c: string) => c < " " || c === "\x7f";
 const whitespace = /^[\p{White_Space}]+|[\p{White_Space}]+$/gu;
 
-/** NativeDeckName::from_human_name(). */
 export function nativeDeckName(human: string) {
   return human
     .split("::")
@@ -205,7 +171,6 @@ export function nativeDeckName(human: string) {
     .join("\x1f");
 }
 
-/** normalize_tag_name(). */
 export function normalizeTagName(name: string) {
   const normalized = name
     .split("::")
@@ -222,8 +187,6 @@ export function normalizeTagName(name: string) {
   return normalized;
 }
 
-// SQL helpers ---------------------------------------------------------------------
-
 const first = (db: Database, sql: string, params: SqlValue[] = []) => db.rows(sql, params)[0];
 export const blob = (value: SqlValue | undefined) => {
   if (value instanceof Uint8Array) return value;
@@ -232,8 +195,6 @@ export const blob = (value: SqlValue | undefined) => {
 };
 const nowSecs = () => Math.floor(Date.now() / 1000);
 const pending = (minUsn: number) => (minUsn === -1 ? "usn = ?" : "usn >= ?");
-
-// Decks -------------------------------------------------------------------------------
 
 const deckReserved = new Set([
   "usn",
@@ -304,10 +265,8 @@ interface StoredDeck {
   kind: P.Decoded;
 }
 
-/** TodayAmountSchema11 from Vec<Value>: last item is the amount, the one before the day. */
 const todayAmount: Read<{ day: number; amount: number }> = (v) => {
   const items = [...array((x) => x)(v)];
-  // serde_json Value::as_i64(): integers within i64, else 0
   const int = (x: Json) =>
     (typeof x === "number" && Number.isSafeInteger(x)) ||
     (typeof x === "bigint" && x >= minI64 && x <= maxI64)
@@ -317,7 +276,6 @@ const todayAmount: Read<{ day: number; amount: number }> = (v) => {
   const day = int(items.pop());
   return { day, amount };
 };
-/** serde-derived structs also accept the sequence form `[limit, today]`. */
 const dayLimit: Read<P.Decoded> = (v) => {
   if (Array.isArray(v)) {
     if (v.length !== 2) fail("expected [limit, today]");
@@ -350,7 +308,6 @@ const termFields = (search: Json, limit: Json, order: Json) => ({
   order: i32(order),
 });
 
-/** DeckSchema11 deserialisation plus From<DeckSchema11> for Deck. */
 function deckFromWire(value: Json): StoredDeck {
   const o = { ...object(value) };
   const dyn = o.dyn;
@@ -383,7 +340,6 @@ function deckFromWire(value: Json): StoredDeck {
   req(o, "dyn", u8);
   const other = otherKeys(o, filtered ? filteredDeckKeys : normalDeckKeys);
 
-  // Combine per-counter days into one; counters from an earlier day reset.
   const maxDay = Math.max(today.time.day, today.new.day, today.rev.day);
   const amount = (t: { day: number; amount: number }) => (t.day === maxDay ? t.amount : 0);
   const common: P.Decoded = {
@@ -439,7 +395,6 @@ function deckFromWire(value: Json): StoredDeck {
   };
 }
 
-/** From<Deck> for DeckSchema11. */
 function deckToWire(row: SqlValue[]): JsonObject {
   const [id, name, mtime, usn, commonBlob, kindBlob] = row;
   const c = P.decode(P.DeckCommon, blob(commonBlob));
@@ -499,8 +454,6 @@ function deckToWire(row: SqlValue[]): JsonObject {
     previewGoodSecs: f.previewGoodSecs,
   });
 }
-
-// Deck config ------------------------------------------------------------------------
 
 const deckConfigKeys = new Set([
   "id",
@@ -631,7 +584,6 @@ interface StoredDeckConfig {
   inner: P.Decoded;
 }
 
-/** DeckConfSchema11 deserialisation plus From<DeckConfSchema11> for DeckConfig. */
 function deckConfigFromWire(value: Json): StoredDeckConfig {
   const o = object(value);
   const id = req(o, "id", idFromString);
@@ -664,7 +616,6 @@ function deckConfigFromWire(value: Json): StoredDeckConfig {
     minimumLapseInterval: l.minInt,
     graduatingIntervalGood: n.good,
     graduatingIntervalEasy: n.easy,
-    // schema 11 Random=0/Due=1; protobuf Due=0/Random=1
     newCardInsertOrder: n.order === 0 ? 1 : 0,
     newCardGatherPriority: def(o, "newGatherPriority", i32, 0),
     newCardSortOrder: def(o, "newSortOrder", i32, 0),
@@ -699,7 +650,6 @@ function deckConfigFromWire(value: Json): StoredDeckConfig {
   return { id, name, mtime, usn, inner };
 }
 
-/** ensure_deck_config_values_valid(), applied when upstream reads deck config rows. */
 export function fixDeckConfig(c: P.Decoded) {
   const u = (key: string, fallback: number, min: number, max: number) => {
     const v = c[key] as number;
@@ -728,7 +678,6 @@ export function fixDeckConfig(c: P.Decoded) {
   f("historicalRetention", 0.9, 0.7, 0.97);
 }
 
-/** From<DeckConfig> for DeckConfSchema11. */
 function deckConfigToWire(row: SqlValue[]): JsonObject {
   const [id, name, mtime, usn, config] = row;
   const i = P.decode(P.DeckConfigInner, blob(config));
@@ -812,8 +761,6 @@ function deckConfigToWire(row: SqlValue[]): JsonObject {
     weightSearch: i.paramSearch,
   });
 }
-
-// Notetypes ------------------------------------------------------------------------------
 
 const notetypeKeys = new Set([
   "id",
@@ -933,7 +880,6 @@ const templateFromWire: Read<{ name: string; config: P.Decoded }> = (v) => {
   };
 };
 
-/** NotetypeSchema11 deserialisation plus From<NotetypeSchema11> for Notetype. */
 function notetypeFromWire(value: Json): StoredNotetype {
   const o = object(value);
   const id = req(o, "id", idFromString);
@@ -968,7 +914,6 @@ function notetypeFromWire(value: Json): StoredNotetype {
   };
 }
 
-/** From<Notetype> for NotetypeSchema11. */
 function notetypeToWire(db: Database, row: SqlValue[]): JsonObject {
   const [id, name, mtime, usn, config] = row;
   const c = P.decode(P.NotetypeConfig, blob(config));
@@ -1034,8 +979,6 @@ function notetypeToWire(db: Database, row: SqlValue[]): JsonObject {
     ...(c.originalId !== undefined ? { originalId: c.originalId } : {}),
   });
 }
-
-// Merging client changes ---------------------------------------------------------------
 
 function mergeNotetypes(db: Database, notetypes: readonly StoredNotetype[], latestUsn: number) {
   for (const nt of notetypes) {
@@ -1115,7 +1058,6 @@ function mergeDeckConfig(db: Database, configs: readonly StoredDeckConfig[]) {
   }
 }
 
-/** Collection::register_tag(): only new tags are added; existing ones keep their USN. */
 export function registerTag(db: Database, raw: string, usn: number) {
   const tag = normalizeTagName(raw);
   const existing = first(db, "select tag from tags where tag = ?", [tag]);
@@ -1147,8 +1089,6 @@ function setAllConfig(db: Database, config: Readonly<Record<string, Json>>, usn:
     ]);
 }
 
-// Gathering server changes -----------------------------------------------------------------
-
 function localChanges(db: Database, minUsn: number, includeConfig: boolean) {
   const clause = pending(minUsn);
   const changes: JsonObject = {
@@ -1179,11 +1119,6 @@ function localChanges(db: Database, minUsn: number, includeConfig: boolean) {
 
 const decodeChanges = Schema.decodeUnknownSync(UnchunkedChanges);
 
-/**
- * server_apply_changes(): gather the server's pending notetypes, decks, deck config and
- * tags (plus config and creation time when the server is newer), then merge the client's.
- * Runs synchronously on the session's staged database; any thrown error must discard it.
- */
 export function exchangeChanges(
   db: Database,
   clientChanges: unknown,

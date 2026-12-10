@@ -46,7 +46,6 @@ export const authenticate = Effect.fnUntraced(function* (body: Uint8Array, secre
   return { key: hostKey(secret) };
 });
 
-// Snapshot, decompressed input and SQLite's working memory must fit in one isolate.
 export const maxPayloadBytes = 16 * 1024 * 1024;
 export const readBytes = Effect.fnUntraced(function* (request: Request, limit: number) {
   const reader = request.body?.getReader();
@@ -85,7 +84,6 @@ export const readBody = Effect.fnUntraced(function* (request: Request, limit: nu
   });
 });
 
-// Some mobile clients use the original media transport even with modern collection sync.
 export const readLegacyMedia = Effect.fnUntraced(function* (
   request: Request,
   method: string,
