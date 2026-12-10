@@ -26,7 +26,7 @@ async function authorize(request: Request, oauth: OAuthHelpers, secret: string) 
       const { handle, headers } = await oauth.beginConsent(auth);
       headers.set("Content-Type", "text/html; charset=utf-8");
       headers.set("Referrer-Policy", "no-referrer");
-      return new Response(await consentPage(details, handle), { headers });
+      return new Response(consentPage(details, handle), { headers });
     }
     const body = await Effect.runPromise(Effect.result(readBytes(request, 16384)));
     if (Result.isFailure(body)) return errorResponse(body.failure.message, body.failure.status);
