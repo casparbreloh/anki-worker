@@ -1,7 +1,7 @@
 import { zstdDecompressSync } from "node:zlib";
 import emptyCollection from "./empty.anki2.zst?url&inline";
 import { DurableObject } from "cloudflare:workers";
-import { Effect, Schema } from "effect";
+import { Effect, type Schema } from "effect";
 import type { Env } from "../alchemy.run.ts";
 import { handleMcp } from "./mcp/server.ts";
 import type { AnkiTool } from "./mcp/tool.ts";
@@ -175,8 +175,8 @@ export class Collection extends DurableObject<Env> {
         const data = yield* handleMedia(this.ctx.storage, this.env.MEDIA, method, body, key);
         return reply(data);
       }
-      const input = method === "upload" ? body : yield* readJson(body);
       if (method === "meta") return this.collectionMeta();
+      const input = method === "upload" ? body : yield* readJson(body);
       const sql = yield* Effect.tryPromise({
         try: engine,
         catch: () => reject(500, "Failed to initialize collection database"),

@@ -22,8 +22,12 @@ interface Entry {
   readonly blob: string | null;
 }
 
-const lock = Semaphore.makeUnsafe(1);
-const exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => lock.withPermit(effect);
+const locks = new WeakMap<DurableObjectStorage, Semaphore.Semaphore>();
+const exclusive = (storage: DurableObjectStorage) => {
+  let lock = locks.get(storage);
+  if (!lock) locks.set(storage, (lock = Semaphore.makeUnsafe(1)));
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) => lock.withPermit(effect);
+};
 
 export const mediaUsn = (storage: DurableObjectStorage) =>
   storage.kv.get<{ usn: number }>(metaKey)?.usn ?? 0;
@@ -195,7 +199,7 @@ export const storeMediaFile = {
             Effect.ensuring(collect(storage, bucket)),
           );
         return { filename: fname, size: data.length };
-      }).pipe(exclusive),
+      }).pipe(exclusive(storage)),
     );
   },
 } satisfies MediaTool<typeof StoreMedia>;
@@ -280,10 +284,10 @@ export const handleMedia = Effect.fn("handleMedia")(function* (
       return yield* unzipAndValidateUpload(body).pipe(
         Effect.flatMap((changes) => publish(storage, bucket, changes)),
         Effect.ensuring(collect(storage, bucket)),
-        exclusive,
+        exclusive(storage),
       );
     case "downloadFiles":
-      return yield* exclusive(download(storage, bucket, body));
+      return yield* exclusive(storage)(download(storage, bucket, body));
     case "mediaSanity": {
       const { local } = yield* json(Sanity, body, "mediaSanity");
       const files = yield* sql(
