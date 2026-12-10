@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
-import { normalizeField, prepareNote, stripHtmlPreservingMediaFilenames } from "../sync/chunks.ts";
-import { normalizeTagName, registerTag } from "../sync/changes.ts";
+import {
+  applyGraves,
+  normalizeField,
+  prepareNote,
+  stripHtmlPreservingMediaFilenames,
+} from "../sync/chunks.ts";
+import { normalizeTagName, nowSecs, registerTag } from "../sync/changes.ts";
 import * as P from "../protobuf.ts";
 import type { Database, SqlValue } from "../sqlite.ts";
 import { defineTool } from "./tool.ts";
@@ -9,16 +14,23 @@ import { compareUnicase } from "../unicase.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const nowSecs = () => Math.floor(Date.now() / 1000);
 const num = (value: SqlValue | undefined) => Number(value ?? 0);
 const str = (value: SqlValue | undefined) =>
   typeof value === "string" ? value : value instanceof Uint8Array ? decoder.decode(value) : "";
 const blob = (value: SqlValue | undefined) =>
   value instanceof Uint8Array ? value : encoder.encode(typeof value === "string" ? value : "");
 const first = (db: Database, sql: string, params: SqlValue[] = []) => db.rows(sql, params)[0];
-const colUsn = (db: Database) => num(first(db, "select usn from col")?.[0]);
+export const colUsn = (db: Database) => num(first(db, "select usn from col")?.[0]);
+export const freeId = (db: Database, table: "notes" | "cards" | "decks") =>
+  num(
+    first(
+      db,
+      `select case when ?1 in (select id from ${table}) then (select max(id) + 1 from ${table}) else ?1 end`,
+      [Date.now()],
+    )?.[0],
+  );
 const trimUnicode = (text: string) => text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-const humanDeckName = (native: string) => native.split("\x1f").join("::");
+export const humanDeckName = (native: string) => native.split("\x1f").join("::");
 
 function getConfig(db: Database, key: string): unknown {
   const row = first(db, "select val from config where key = ?", [key]);
@@ -294,7 +306,7 @@ export function clozeFieldNames(nodes: readonly Node[], out = new Set<string>())
 
 const fieldIsEmpty = (text: string) => /^(?:[\t\n\v\f\r ]|<\/?(?:br|div) ?\/?>)*$/iu.test(text);
 
-const specialFields = [
+export const specialFields = [
   "FrontSide",
   "Card",
   "CardFlag",
@@ -555,14 +567,7 @@ function addCards(
         ? (random ??= 1 + Math.floor(Math.random() * (Math.max(raw, 1000) - 1)))
         : raw;
     }
-    const now = Date.now();
-    const id = num(
-      first(
-        db,
-        "select case when ?1 in (select id from cards) then (select max(id) + 1 from cards) else ?1 end",
-        [now],
-      )?.[0],
-    );
+    const id = freeId(db, "cards");
     db.run(
       "insert into cards (id, nid, did, ord, mod, usn, type, queue, due, ivl, factor, reps, lapses, left, odue, odid, flags, data) values (?, ?, ?, ?, ?, ?, 0, 0, ?, 0, 0, 0, 0, 0, 0, 0, 0, '{}')",
       [id, noteId, deck.id, card.ord, nowSecs(), usn, due | 0],
@@ -666,13 +671,7 @@ const addNotes = defineTool({
             `No card type of "${notetype.name}" would show anything with these fields.`,
           );
         const prepared = prepareNote(db, notetype.id, fields.join("\x1f"));
-        const noteId = num(
-          first(
-            db,
-            "select case when ?1 in (select id from notes) then (select max(id) + 1 from notes) else ?1 end",
-            [Date.now()],
-          )?.[0],
-        );
+        const noteId = freeId(db, "notes");
         db.run(
           "insert into notes (id, guid, mid, mod, usn, tags, flds, sfld, csum, flags, data) values (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '')",
           [
@@ -816,13 +815,9 @@ const deleteNotes = defineTool({
         missing.push(noteId);
         continue;
       }
-      for (const [cardId] of db.rows("select id from cards where nid = ?", [noteId])) {
-        db.run("delete from cards where id = ?", [cardId!]);
-        db.run("insert or ignore into graves (usn, oid, type) values (?, ?, 0)", [usn, cardId!]);
-        deletedCards++;
-      }
-      db.run("delete from notes where id = ?", [noteId]);
-      db.run("insert or ignore into graves (usn, oid, type) values (?, ?, 1)", [usn, noteId]);
+      const cards = db.rows("select id from cards where nid = ?", [noteId]).map(([id]) => num(id));
+      applyGraves(db, { cards, notes: [noteId], decks: [] }, usn);
+      deletedCards += cards.length;
       deleted.push(noteId);
     }
     return { deletedNotes: deleted, deletedCards, missing };
