@@ -190,7 +190,7 @@ const isAsciiControl = (c: string) => c < " " || c === "\x7f";
 const whitespace = /^[\p{White_Space}]+|[\p{White_Space}]+$/gu;
 
 /** NativeDeckName::from_human_name(). */
-function nativeDeckName(human: string) {
+export function nativeDeckName(human: string) {
   return human
     .split("::")
     .map((component) => {
@@ -206,7 +206,7 @@ function nativeDeckName(human: string) {
 }
 
 /** normalize_tag_name(). */
-function normalizeTagName(name: string) {
+export function normalizeTagName(name: string) {
   const normalized = name
     .split("::")
     .map((component) => {
@@ -225,7 +225,7 @@ function normalizeTagName(name: string) {
 // SQL helpers ---------------------------------------------------------------------
 
 const first = (db: Database, sql: string, params: SqlValue[] = []) => db.rows(sql, params)[0];
-const blob = (value: SqlValue | undefined) => {
+export const blob = (value: SqlValue | undefined) => {
   if (value instanceof Uint8Array) return value;
   if (typeof value === "string") return encoder.encode(value);
   throw new Error("Expected blob column");
@@ -700,7 +700,7 @@ function deckConfigFromWire(value: Json): StoredDeckConfig {
 }
 
 /** ensure_deck_config_values_valid(), applied when upstream reads deck config rows. */
-function fixDeckConfig(c: P.Decoded) {
+export function fixDeckConfig(c: P.Decoded) {
   const u = (key: string, fallback: number, min: number, max: number) => {
     const v = c[key] as number;
     if (v < min || v > max) c[key] = fallback;
@@ -1116,27 +1116,23 @@ function mergeDeckConfig(db: Database, configs: readonly StoredDeckConfig[]) {
 }
 
 /** Collection::register_tag(): only new tags are added; existing ones keep their USN. */
-function mergeTags(db: Database, tags: readonly string[], latestUsn: number) {
-  for (const raw of tags) {
-    const tag = normalizeTagName(raw);
-    if (first(db, "select tag from tags where tag = ?", [tag])) continue;
-    let name = tag;
-    for (let parent = tag; parent.includes("::");) {
-      parent = parent.slice(0, parent.lastIndexOf("::"));
-      const found = first(db, "select tag from tags where tag = ?", [parent]);
-      if (found) {
-        const preferred = String(found[0]);
-        const depth = preferred.split("::").length;
-        name = `${preferred}::${tag.split("::").slice(depth).join("::")}`;
-        break;
-      }
+export function registerTag(db: Database, raw: string, usn: number) {
+  const tag = normalizeTagName(raw);
+  const existing = first(db, "select tag from tags where tag = ?", [tag]);
+  if (existing) return String(existing[0]);
+  let name = tag;
+  for (let parent = tag; parent.includes("::");) {
+    parent = parent.slice(0, parent.lastIndexOf("::"));
+    const found = first(db, "select tag from tags where tag = ?", [parent]);
+    if (found) {
+      const preferred = String(found[0]);
+      const depth = preferred.split("::").length;
+      name = `${preferred}::${tag.split("::").slice(depth).join("::")}`;
+      break;
     }
-    db.run("insert or replace into tags (tag, usn, collapsed) values (?, ?, ?)", [
-      name,
-      latestUsn,
-      1,
-    ]);
   }
+  db.run("insert into tags (tag, usn, collapsed) values (?, ?, 1)", [name, usn]);
+  return name;
 }
 
 function setAllConfig(db: Database, config: Readonly<Record<string, Json>>, usn: number) {
@@ -1226,7 +1222,7 @@ export function exchangeChanges(
     mergeNotetypes(db, incoming.notetypes, serverUsn);
     mergeDecks(db, incoming.decks, serverUsn);
     mergeDeckConfig(db, incoming.configs);
-    mergeTags(db, incoming.tags, serverUsn);
+    for (const tag of incoming.tags) registerTag(db, tag, serverUsn);
   } catch (error) {
     if (error instanceof Invalid)
       throw reject(400, `Invalid applyChanges payload: ${error.message}`);

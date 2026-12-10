@@ -3,6 +3,8 @@ import emptyCollection from "./empty.anki2.zst?url&inline";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
 import type { Env } from "../alchemy.run.ts";
+import { handleMcp } from "./mcp.ts";
+import type { AnkiTool } from "./tool.ts";
 import { handleMedia, mediaUsn } from "./media.ts";
 import {
   authenticate,
@@ -11,6 +13,7 @@ import {
   matches,
   maxPayloadBytes,
   readBody,
+  readBytes,
   readHeader,
   readJson,
   readLegacyMedia,
@@ -61,6 +64,23 @@ export class Collection extends DurableObject<Env> {
     });
   }
 
+  private openCollection(sql: Engine) {
+    const bytes = this.store.read();
+    // The bundled schema-18 seed was created by Anki 26.11 with an empty profile.
+    const db = new sql.Database(
+      bytes ??
+        zstdDecompressSync(
+          Buffer.from(emptyCollection.slice(emptyCollection.indexOf(",") + 1), "base64"),
+        ),
+    );
+    if (!bytes)
+      db.run("UPDATE col SET crt=?, scm=? WHERE id=1", [
+        Math.floor(Date.now() / 86400000) * 86400,
+        Date.now(),
+      ]);
+    return db;
+  }
+
   private handleCollection(sql: Engine, method: string, key: string, input: unknown): Response {
     if (method === "abort") {
       if (this.active?.key === key) this.endSession();
@@ -90,19 +110,7 @@ export class Collection extends DurableObject<Env> {
     }
     if (method === "download" || method === "start") {
       this.endSession();
-      const bytes = this.store.read();
-      // The bundled schema-18 seed was created by Anki 26.11 with an empty profile.
-      const db = new sql.Database(
-        bytes ??
-          zstdDecompressSync(
-            Buffer.from(emptyCollection.slice(emptyCollection.indexOf(",") + 1), "base64"),
-          ),
-      );
-      if (!bytes)
-        db.run("UPDATE col SET crt=?, scm=? WHERE id=1", [
-          Math.floor(Date.now() / 86400000) * 86400,
-          Date.now(),
-        ]);
+      const db = this.openCollection(sql);
       try {
         if (method === "download") {
           db.run("UPDATE col SET usn=usn+1 WHERE id=1");
@@ -137,9 +145,46 @@ export class Collection extends DurableObject<Env> {
     }
   }
 
+  private async executeTool<S extends Schema.Top>(tool: AnkiTool<S>, input: S["Type"]) {
+    if ("runMedia" in tool) return tool.runMedia(this.ctx.storage, this.env.MEDIA, input);
+    const sql = await engine();
+    // Read, edit and publish synchronously on the collection owner. A failed
+    // batch only changes this private copy. Readers see the last committed version.
+    const db = this.openCollection(sql);
+    try {
+      const changes = () => db.rows("SELECT total_changes()")[0]?.[0];
+      const before = tool.write && changes();
+      const result = tool.run(db, input);
+      if (tool.write && changes() !== before) {
+        db.run("UPDATE col SET usn=usn+1, mod=max(mod+1, ?) WHERE id=1", [Date.now()]);
+        this.store.save(db.export(), metadata(db));
+        // A phone mid-sync must retry from this commit instead of overwriting it.
+        this.endSession();
+      }
+      return result;
+    } finally {
+      db.close();
+    }
+  }
+
   override fetch(request: Request) {
     const run = Effect.gen({ self: this }, function* () {
-      const [, family, method, extra] = new URL(request.url).pathname.split("/");
+      const url = new URL(request.url);
+      if (url.pathname === "/mcp") {
+        if (request.method === "POST") {
+          const body = yield* readBytes(request, 1024 * 1024);
+          request = new Request(request.url, {
+            method: "POST",
+            headers: request.headers,
+            body: new Uint8Array(body),
+          });
+        }
+        return yield* Effect.tryPromise({
+          try: () => handleMcp(request, (tool, input) => this.executeTool(tool, input)),
+          catch: () => reject(500, "MCP request failed"),
+        });
+      }
+      const [, family, method, extra] = url.pathname.split("/");
       if ((family !== "sync" && family !== "msync") || !method || extra !== undefined)
         return yield* reject(404, "Unknown route");
       const secret = this.env.ANKI_SECRET;
@@ -195,6 +240,20 @@ export class Collection extends DurableObject<Env> {
 
 export default {
   fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/mcp") {
+      const token = env.MCP_SECRET;
+      if (!token) return new Response("MCP is disabled", { status: 404 });
+      const bearer = /^Bearer +([^ ]+)$/i.exec(request.headers.get("authorization") ?? "");
+      if (!bearer || !matches(bearer[1]!, token))
+        return new Response("A bearer token is required", {
+          status: 401,
+          headers: { "www-authenticate": 'Bearer realm="anki"', "cache-control": "no-store" },
+        });
+      const origin = request.headers.get("origin");
+      if (origin !== null && origin !== url.origin)
+        return new Response("Untrusted origin", { status: 403 });
+    }
     return env.COLLECTION.getByName("personal").fetch(request);
   },
 } satisfies ExportedHandler<Env>;

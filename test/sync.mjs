@@ -9,6 +9,7 @@ import { Miniflare } from "miniflare";
 
 const directory = await mkdtemp(join(tmpdir(), "anki-worker-"));
 const secret = randomBytes(32).toString("hex");
+const mcpSecret = randomBytes(32).toString("hex");
 async function start(storagePath) {
   const name = "anki-worker";
   const modules = {
@@ -38,6 +39,7 @@ async function start(storagePath) {
             COLLECTION: { type: "durable-object", worker: name, exportName: "Collection" },
             MEDIA: { type: "r2", name: "anki-test-media" },
             ANKI_SECRET: { type: "text", value: secret },
+            MCP_SECRET: { type: "text", value: mcpSecret },
           },
         },
       },
@@ -115,6 +117,12 @@ try {
     }
     if (failures.length) throw new Error("Upstream tests failed: " + failures.join(", "));
   }
+  await withWorker(join(directory, "mcp"), (url) =>
+    run("uv", ["run", "--script", "test/mcp_client.py", url, directory], {
+      ANKI_SECRET: secret,
+      MCP_SECRET: mcpSecret,
+    }),
+  );
   for (const phase of ["seed", "sync", "restore"]) {
     await withWorker(join(directory, "workerd"), async (url) => {
       if (phase === "restore") {

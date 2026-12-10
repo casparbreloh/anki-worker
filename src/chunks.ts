@@ -403,11 +403,11 @@ function sortFieldIndex(config: Uint8Array) {
 }
 
 /** normalize_field(): drop ASCII control characters other than tab and newline. */
-const normalizeField = (field: string) =>
+export const normalizeField = (field: string) =>
   field.replace(/\p{Cc}/gu, (c) => (c === "\t" || c === "\n" || c > "\x7f" ? c : ""));
 
 /** Note::prepare_for_update(notetype, normalize_text = false). */
-function prepareNote(db: Database, notetypeId: number, flds: string) {
+export function prepareNote(db: Database, notetypeId: number, flds: string) {
   const config = db.rows("select config from notetypes where id = ?", [notetypeId])[0]?.[0];
   if (!(config instanceof Uint8Array)) throw new Error("note missing notetype");
   const count = Number(db.rows("select count() from fields where ntid = ?", [notetypeId])[0]?.[0]);
@@ -431,7 +431,7 @@ const htmlMediaTags =
 const htmlTags = /<!--.*?-->|<style.*?>.*?<\/style>|<script.*?>.*?<\/script>|<.*?>/gisu;
 
 /** text::strip_html_preserving_media_filenames(). */
-function stripHtmlPreservingMediaFilenames(html: string) {
+export function stripHtmlPreservingMediaFilenames(html: string) {
   const media = html.replace(
     htmlMediaTags,
     (_, a?: string, b?: string, c?: string) => ` ${a ?? ""}${b ?? ""}${c ?? ""} `,

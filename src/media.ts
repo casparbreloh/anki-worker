@@ -1,12 +1,14 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Effect, Schema, Semaphore } from "effect";
 import {
   MAX_MEDIA_FILES_IN_ZIP,
   MEDIA_SYNC_TARGET_ZIP_BYTES,
+  type UploadedChange,
   unzipAndValidateUpload,
   validateMediaFilename,
   zipFilesForDownload,
 } from "./media-zip.ts";
+import type { MediaTool } from "./tool.ts";
 import { reject, SyncError } from "./protocol.ts";
 
 // Server media state mirrors upstream's media.db: one row per filename, size 0 marks a
@@ -121,12 +123,11 @@ const collect = (storage: DurableObjectStorage, bucket: R2Bucket) =>
     );
   }).pipe(Effect.ignore);
 
-const upload = Effect.fnUntraced(function* (
+const publish = Effect.fnUntraced(function* (
   storage: DurableObjectStorage,
   bucket: R2Bucket,
-  body: Uint8Array,
+  changes: readonly UploadedChange[],
 ): Effect.fn.Return<Uint8Array, SyncError> {
-  const changes = yield* unzipAndValidateUpload(body);
   if (changes.length === 0) return ok([0, mediaUsn(storage)]);
 
   // Stage only additions that differ from the current row; the transaction below replays
@@ -196,6 +197,40 @@ const upload = Effect.fnUntraced(function* (
   );
   return ok([changes.length, usn]);
 });
+
+const StoreMedia = Schema.Struct({
+  filename: Schema.NonEmptyString,
+  base64: Schema.NonEmptyString,
+});
+
+export const storeMediaFile = {
+  description:
+    "Store one image or audio file (up to 512 KiB, standard base64) for use in Anki note fields. Reusing the same name and bytes is safe. Choose a new name to change the contents.",
+  parameters: StoreMedia,
+  write: true,
+  runMedia(storage, bucket, { filename, base64 }) {
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const fname = yield* validateMediaFilename(filename);
+        const data = Buffer.from(base64, "base64");
+        if (!data.length || data.length > 512 * 1024 || data.toString("base64") !== base64)
+          return yield* reject(400, "Provide standard base64 for a file of 1 byte to 512 KiB.");
+        const sha1 = createHash("sha1").update(data).digest("hex");
+        const existing = readMeta(storage).files ? liveEntry(storage, fname) : undefined;
+        if (existing && existing.csum !== sha1)
+          return yield* reject(
+            409,
+            "That filename already has different contents. Choose a new name.",
+          );
+        if (!existing)
+          yield* publish(storage, bucket, [{ kind: "add", fname, data, sha1 }]).pipe(
+            Effect.ensuring(collect(storage, bucket)),
+          );
+        return { filename: fname, size: data.length };
+      }).pipe(exclusive(storage)),
+    );
+  },
+} satisfies MediaTool<typeof StoreMedia>;
 
 const download = Effect.fnUntraced(function* (
   storage: DurableObjectStorage,
@@ -283,7 +318,8 @@ export const handleMedia = Effect.fn("handleMedia")(function* (
       );
     }
     case "uploadChanges":
-      return yield* upload(storage, bucket, body).pipe(
+      return yield* unzipAndValidateUpload(body).pipe(
+        Effect.flatMap((changes) => publish(storage, bucket, changes)),
         Effect.ensuring(collect(storage, bucket)),
         exclusive(storage),
       );

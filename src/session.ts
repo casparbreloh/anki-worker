@@ -19,6 +19,7 @@ import {
 } from "./chunks.ts";
 import { reject, SyncError } from "./protocol.ts";
 import type { Database } from "./snapshot.ts";
+import { restoredQueue } from "./cards.ts";
 import { exchangeChanges } from "./changes.ts";
 
 type SessionState = "active" | "committed" | "discarded";
@@ -138,8 +139,7 @@ function unburyIfDayRolledOver(db: Database, usn: number) {
   )) {
     // Card::restore_queue_from_type(): learning cards due as a timestamp go to the intraday
     // learn queue, otherwise to day learn.
-    const queue =
-      type === 1 || type === 3 ? (Number(due) > 1_000_000_000 ? 1 : 3) : type === 2 ? 2 : 0;
+    const queue = restoredQueue(Number(type), Number(due));
     db.run("update cards set queue = ?, data = ? where id = ?", [
       queue,
       cardData(typeof data === "string" ? data : ""),
