@@ -3,6 +3,7 @@ import emptyCollection from "./empty.anki2.zst?url&inline";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
 import type { Env } from "../alchemy.run.ts";
+import { fetchWorker } from "./oauth.ts";
 import { handleMcp } from "./mcp.ts";
 import type { AnkiTool } from "./tool.ts";
 import { handleMedia, mediaUsn } from "./media.ts";
@@ -238,22 +239,4 @@ export class Collection extends DurableObject<Env> {
   }
 }
 
-export default {
-  fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname === "/mcp") {
-      const token = env.MCP_SECRET;
-      if (!token) return new Response("MCP is disabled", { status: 404 });
-      const bearer = /^Bearer +([^ ]+)$/i.exec(request.headers.get("authorization") ?? "");
-      if (!bearer || !matches(bearer[1]!, token))
-        return new Response("A bearer token is required", {
-          status: 401,
-          headers: { "www-authenticate": 'Bearer realm="anki"', "cache-control": "no-store" },
-        });
-      const origin = request.headers.get("origin");
-      if (origin !== null && origin !== url.origin)
-        return new Response("Untrusted origin", { status: 403 });
-    }
-    return env.COLLECTION.getByName("personal").fetch(request);
-  },
-} satisfies ExportedHandler<Env>;
+export default { fetch: fetchWorker } satisfies ExportedHandler<Env>;
