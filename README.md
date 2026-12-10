@@ -6,7 +6,7 @@ With Vite+, a Cloudflare account with R2 enabled, and Alchemy authenticated:
 
 ```sh
 vp install
-# Set ANKI_SECRET in .env to a strong password before deploying.
+# In .env, set ANKI_SECRET to a strong password. Optionally set ANKI_DOMAIN to your hostname.
 vp run deploy
 ```
 

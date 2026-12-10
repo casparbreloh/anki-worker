@@ -17,6 +17,10 @@ export default Alchemy.Stack(
     const stage = yield* Alchemy.Stage;
     const worker = yield* Cloudflare.Worker("api", {
       name: stage === "prod" ? "anki" : undefined,
+      domain:
+        stage === "prod"
+          ? yield* Config.String("ANKI_DOMAIN").pipe(Config.withDefault(undefined))
+          : undefined,
       main: "dist/worker.mjs",
       bundle: false,
       compatibility: { date: "2026-09-25", flags: ["nodejs_compat"] },
