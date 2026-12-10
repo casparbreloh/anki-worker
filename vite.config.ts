@@ -7,9 +7,8 @@ export default defineConfig({
   lint: { extends: [recommended], options: { typeCheck: true } },
   build: {
     ssr: "src/worker.ts",
-    target: "es2024",
     rolldownOptions: {
-      external: [/^cloudflare:/, /^node:/, "./sqlite.wasm"],
+      external: [/^cloudflare:/, "./sqlite.wasm"],
       output: { entryFileNames: "worker.mjs", codeSplitting: false },
     },
   },

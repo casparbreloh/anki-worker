@@ -111,7 +111,6 @@ export class Collection extends DurableObject<Env> {
           this.store.save(data, info);
           return reply(data);
         }
-        if (!key) throw reject(400, "Missing session key");
         const session = new SyncSession(db, input, key);
         const response = jsonReply(session.start);
         this.active = session;
@@ -123,7 +122,7 @@ export class Collection extends DurableObject<Env> {
     const active = this.active;
     if (!active || active.key !== key) throw reject(409, "Sync session expired. Sync again.");
     try {
-      const { reply: result, state } = active.handle(key, method, input);
+      const { reply: result, state } = active.handle(method, input);
       if (state === "committed") {
         const info = metadata(active.db);
         this.store.save(active.db.export(), info);

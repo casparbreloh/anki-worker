@@ -191,19 +191,10 @@ export class SyncSession {
    * session with this key is active. A failed operation also discards the session.
    */
   handle(
-    key: string,
     method: string,
     payload: unknown,
   ): { readonly reply: unknown; readonly state: SessionState } {
-    if (method === "abort") {
-      decode(EmptyInput, payload, true);
-      this.state = "discarded";
-      return { reply: null, state: this.state };
-    }
     const run = this.operation(method, payload);
-    if (!key) throw reject(400, "missing skey");
-    if (this.state !== "active") throw reject(409, "no active sync");
-    if (key !== this.key) throw reject(409, "active sync with different key");
     try {
       return { reply: run() ?? null, state: this.state };
     } catch (error) {
@@ -212,7 +203,7 @@ export class SyncSession {
     }
   }
 
-  /** Decodes the request body, returning the operation to run once the key is checked. */
+  /** Decode before mutating so malformed requests leave the session usable. */
   private operation(method: string, payload: unknown): () => unknown {
     switch (method) {
       case "applyGraves": {

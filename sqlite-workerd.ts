@@ -78,7 +78,10 @@ export function sqliteWorkerd(): Plugin {
         this.error("SQLite Wasm changed its internals; revisit sqlite-workerd.ts");
       // Every callback signature literal in the JS and in the C struct descriptions of the
       // Wasm binary it ships with; anything missed fails loudly when installed.
-      const binary = readFileSync(join(dirname(id), "sqlite3.wasm"), "latin1");
+      const sqlite = readFileSync(join(dirname(id), "sqlite3.wasm"));
+      if (!sqlite.equals(readFileSync("public/sqlite.wasm")))
+        this.error("Refresh public/sqlite.wasm from the pinned @sqlite.org/sqlite-wasm package");
+      const binary = sqlite.toString("latin1");
       for (const [, sig] of code.matchAll(/"([vipPsjfd]\([ipPsjfd]*\))"/g))
         signatures.add(normalize(sig!));
       for (const [, sig] of binary.matchAll(/\0([vipPsjfd]\([ipPsjfd]*\))(?=\0)/g))

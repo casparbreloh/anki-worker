@@ -16,7 +16,7 @@ export default Alchemy.Stack(
   Effect.gen(function* () {
     const stage = yield* Alchemy.Stage;
     const worker = yield* Cloudflare.Worker("api", {
-      name: stage === "prod" ? "anki" : `anki-${stage.replaceAll("_", "-")}`,
+      name: stage === "prod" ? "anki" : undefined,
       main: "dist/worker.mjs",
       bundle: false,
       compatibility: { date: "2026-09-25", flags: ["nodejs_compat"] },
