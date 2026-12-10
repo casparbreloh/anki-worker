@@ -34,7 +34,7 @@ async def call(client, name, args, *, error=False):
 
 async def main():
     async with httpx2.AsyncClient() as http:
-        for secret in (None, password, os.environ["MCP_SECRET"]):
+        for secret in (None, password):
             headers = {"Authorization": f"Bearer {secret}"} if secret else {}
             assert (await http.post(endpoint, headers=headers)).status_code == 401
         http.headers["Authorization"] = f"Bearer {os.environ['OAUTH_ACCESS_TOKEN']}"

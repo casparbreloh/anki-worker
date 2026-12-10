@@ -11,7 +11,6 @@ import { checkOAuth } from "./oauth.mjs";
 
 const directory = await mkdtemp(join(tmpdir(), "anki-worker-"));
 const secret = randomBytes(32).toString("hex");
-const mcpSecret = randomBytes(32).toString("hex");
 async function start(storagePath) {
   const name = "anki-worker";
   const modules = {
@@ -42,7 +41,6 @@ async function start(storagePath) {
             OAUTH_KV: { type: "kv", id: "anki-test-oauth" },
             MEDIA: { type: "r2", name: "anki-test-media" },
             ANKI_SECRET: { type: "text", value: secret },
-            MCP_SECRET: { type: "text", value: mcpSecret },
           },
         },
       },
@@ -100,10 +98,9 @@ afterAll(() => rm(directory, { recursive: true, force: true }));
 
 test("OAuth and MCP", () =>
   withWorker(join(directory, "mcp"), (url) =>
-    checkOAuth(url, mcpSecret, secret, (token) =>
+    checkOAuth(url, secret, (token) =>
       run("uv", ["run", "--script", "test/mcp_client.py", url, directory], {
         ANKI_SECRET: secret,
-        MCP_SECRET: mcpSecret,
         OAUTH_ACCESS_TOKEN: token,
       }),
     ),

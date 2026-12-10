@@ -24,7 +24,7 @@ button[value="deny"] { width: auto; justify-self: center; padding: .3rem .75rem;
 <p>Returns to <strong>${escape(redirectHost)}</strong>${redirectIsLoopback ? " on this device" : ""}.</p>
 <form method="post" action="/authorize">
 <input type="hidden" name="handle" value="${escape(handle)}">
-<input type="password" name="secret" aria-label="MCP secret" placeholder="MCP secret" autocomplete="current-password">
+<input type="password" name="secret" aria-label="Anki secret" placeholder="Anki secret" autocomplete="current-password">
 <button name="decision" value="approve">Allow</button>
 <button name="decision" value="deny">Deny</button>
 </form></main></body></html>`;
