@@ -14,8 +14,8 @@ import {
   sanityCheck,
 } from "./chunks.ts";
 import { reject, SyncError } from "./protocol.ts";
-import type { Database } from "./snapshot.ts";
-import { restoredQueue } from "./cards.ts";
+import type { Database } from "../sqlite.ts";
+import { restoredQueue } from "../mcp/cards.ts";
 import { exchangeChanges } from "./changes.ts";
 
 type SessionState = "active" | "committed" | "discarded";

@@ -1,7 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
-import type { Collection } from "./src/worker.ts";
+import type { Collection } from "./src/collection.ts";
 
 const env = {
   COLLECTION: Cloudflare.DurableObject<Collection>("Collection"),

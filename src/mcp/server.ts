@@ -4,7 +4,7 @@ import { McpProtocol, type McpSchema, McpServer, Tool, Toolkit } from "effect/ai
 import { HttpRouter } from "effect/http";
 import { updateCards } from "./cards.ts";
 import { catalogTools } from "./catalog.ts";
-import { storeMediaFile } from "./media.ts";
+import { storeMediaFile } from "../sync/media.ts";
 import { notesTools } from "./notes.ts";
 import type { AnkiTool, ExecuteTool } from "./tool.ts";
 

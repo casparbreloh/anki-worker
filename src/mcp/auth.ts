@@ -6,9 +6,9 @@ import {
   OAuthResourceServer,
 } from "@cloudflare/workers-oauth-provider";
 import { Effect, Result } from "effect";
-import type { Env } from "../alchemy.run.ts";
+import type { Env } from "../../alchemy.run.ts";
 import { consentPage } from "./consent.ts";
-import { matches, readBytes } from "./protocol.ts";
+import { matches, readBytes } from "../sync/protocol.ts";
 
 const errorResponse = (message: string, status: number) =>
   new Response(message, { status, headers: { "cache-control": "no-store" } });
@@ -61,10 +61,13 @@ async function authorize(request: Request, oauth: OAuthHelpers, secret: string) 
   }
 }
 
-export function fetchWorker(request: Request, env: Env, ctx: ExecutionContext) {
+export function guard(
+  request: Request,
+  env: Env,
+  ctx: ExecutionContext,
+  collection: () => Promise<Response>,
+) {
   const { pathname, origin } = new URL(request.url);
-  const collection = () => env.COLLECTION.getByName("personal").fetch(request);
-  if (pathname.startsWith("/sync/") || pathname.startsWith("/msync/")) return collection();
   const secret = env.MCP_SECRET;
   if (!secret) return errorResponse("MCP is disabled", 404);
 
