@@ -1,13 +1,19 @@
 import { BinaryReader } from "@bufbuild/protobuf/wire";
 import { Schema } from "effect";
-import { blob, fixDeckConfig, nativeDeckName } from "../sync/changes.ts";
-import { clozeFieldNames, parseTemplate, type Node as TemplateNode } from "./notes.ts";
+import { blob, fixDeckConfig, nativeDeckName, nowSecs } from "../sync/changes.ts";
+import {
+  clozeFieldNames,
+  colUsn,
+  freeId,
+  humanDeckName,
+  parseTemplate,
+  specialFields,
+  type Node as TemplateNode,
+} from "./notes.ts";
 import * as P from "../protobuf.ts";
 import type { Database, SqlValue } from "../sqlite.ts";
 import { defineTool } from "./tool.ts";
 
-const nowSecs = () => Math.floor(Date.now() / 1000);
-const colUsn = (db: Database) => Number(db.rows("select usn from col")[0]?.[0]);
 const count = (db: Database, sql: string, params: SqlValue[]) =>
   Number(db.rows(sql, params)[0]?.[0] ?? 0);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -72,7 +78,6 @@ interface Deck {
 }
 
 const deckColumns = "select id, name, kind from decks";
-const human = (native: string) => native.replaceAll("\x1f", "::");
 
 function deckFromRow([id, name, kind]: SqlValue[]): Deck {
   const bytes = blob(kind);
@@ -87,7 +92,7 @@ const deckWhere = (db: Database, where: string, value: SqlValue) => {
 
 function summarizeDeck(db: Database, deck: Deck) {
   const cardCount = count(db, "select count() from cards where did = ?", [deck.id]);
-  const base = { id: deck.id, name: human(deck.name), cardCount };
+  const base = { id: deck.id, name: humanDeckName(deck.name), cardCount };
   if (!deck.normal) return { ...base, filtered: true as const };
   const description = String(deck.normal.description);
   return { ...base, presetId: Number(deck.normal.configId), ...(description && { description }) };
@@ -111,7 +116,9 @@ function matchParent(db: Database, native: string) {
     const found = deckWhere(db, "name", parent);
     if (!found) continue;
     if (!found.normal)
-      throw new Error(`"${human(found.name)}" is a filtered deck; it cannot have subdecks.`);
+      throw new Error(
+        `"${humanDeckName(found.name)}" is a filtered deck; it cannot have subdecks.`,
+      );
     return found.name + native.slice(parent.length);
   }
   return native;
@@ -124,12 +131,7 @@ function insertDeck(
   description: string,
   usn: number,
 ) {
-  const id = Number(
-    db.rows(
-      "select case when ?1 in (select id from decks) then (select max(id) + 1 from decks) else ?1 end",
-      [Date.now()],
-    )[0]![0],
-  );
+  const id = freeId(db, "decks");
   const common = P.encode(P.DeckCommon, { studyCollapsed: true, browserCollapsed: true });
   const kind = P.encode(P.DeckKind, { normal: { configId: presetId, description } });
   db.run("insert into decks (id, name, mtime_secs, usn, common, kind) values (?, ?, ?, ?, ?, ?)", [
@@ -202,20 +204,10 @@ function assertPresetSwitchKeepsSchedule(db: Database, deck: Deck, presetId: num
   );
   if (differs.length)
     throw new Error(
-      `Moving deck "${human(deck.name)}" to preset ${presetId} would reschedule its ${cards} card(s) because the ${differs.join(", ")} differ. Change presets in Anki instead.`,
+      `Moving deck "${humanDeckName(deck.name)}" to preset ${presetId} would reschedule its ${cards} card(s) because the ${differs.join(", ")} differ. Change presets in Anki instead.`,
     );
 }
 
-const specialFields = new Set([
-  "FrontSide",
-  "Card",
-  "CardFlag",
-  "Deck",
-  "Subdeck",
-  "Tags",
-  "Type",
-  "CardID",
-]);
 const isClozeConditional = (key: string) =>
   /^c\+?\d+$/u.test(key) && Number(key.slice(1)) <= 0xffff_ffff;
 
@@ -294,7 +286,7 @@ function checkTemplates(nt: NoteType) {
     const frontRefs = fieldRefs(front);
     if (!frontRefs.size) throw new Error(`${label}'s front must use at least one field.`);
     const unknown = [...fieldRefs(back, frontRefs)].find(
-      (name) => name && !specialFields.has(name) && !nt.fields.includes(name),
+      (name) => name && !specialFields.includes(name) && !nt.fields.includes(name),
     );
     if (unknown !== undefined) throw new Error(`${label} uses unknown field "${unknown}".`);
     if (nt.cloze && index === 0 && (!clozeFieldNames(front).size || !clozeFieldNames(back).size))
@@ -377,7 +369,8 @@ const saveDeck = defineTool({
         deck: summarizeDeck(db, deckWhere(db, "id", created)!),
       };
     }
-    if (!deck.normal) throw new Error(`"${human(deck.name)}" is a filtered deck; edit it in Anki.`);
+    if (!deck.normal)
+      throw new Error(`"${humanDeckName(deck.name)}" is a filtered deck; edit it in Anki.`);
 
     const normal: Patch = {};
     if (presetId !== undefined && presetId !== Number(deck.normal.configId)) {
@@ -394,7 +387,7 @@ const saveDeck = defineTool({
     if (rename) {
       const clash = deckWhere(db, "name", target);
       if (clash && clash.id !== deck.id)
-        throw new Error(`Deck "${human(clash.name)}" (id ${clash.id}) already exists.`);
+        throw new Error(`Deck "${humanDeckName(clash.name)}" (id ${clash.id}) already exists.`);
       const children = db.rows(`${deckColumns} where name >= ? and name < ? order by name`, [
         `${deck.name}\x1f`,
         `${deck.name}\x20`,
@@ -403,7 +396,7 @@ const saveDeck = defineTool({
         const renamed = target + String(childName).slice(deck.name.length);
         const taken = deckWhere(db, "name", renamed);
         if (taken && taken.id !== childId && !children.some(([cid]) => cid === taken.id))
-          throw new Error(`Subdeck "${human(renamed)}" (id ${taken.id}) already exists.`);
+          throw new Error(`Subdeck "${humanDeckName(renamed)}" (id ${taken.id}) already exists.`);
         db.run("update decks set name = ?, mtime_secs = ?, usn = ? where id = ?", [
           renamed,
           nowSecs(),

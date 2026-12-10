@@ -193,7 +193,7 @@ export const blob = (value: SqlValue | undefined) => {
   if (typeof value === "string") return encoder.encode(value);
   throw new Error("Expected blob column");
 };
-const nowSecs = () => Math.floor(Date.now() / 1000);
+export const nowSecs = () => Math.floor(Date.now() / 1000);
 const pending = (minUsn: number) => (minUsn === -1 ? "usn = ?" : "usn >= ?");
 
 const deckReserved = new Set([
