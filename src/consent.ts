@@ -35,14 +35,11 @@ const Consent = Html.component({
           h.strong(clientName),
           clientDomain && clientDomain !== redirectHost ? ` (${clientDomain})` : "",
           " can read and edit your collection.",
-          h.span
-            .attrs({ class: "return-host" })
-            .children(
-              "Returns to ",
-              h.strong(redirectHost),
-              ".",
-              redirectIsLoopback ? " Continue only if you opened this local app." : "",
-            ),
+          h.br,
+          "Returns to ",
+          h.strong(redirectHost),
+          ".",
+          redirectIsLoopback ? " Continue only if you opened this local app." : "",
         ),
         h.button.attrs({ name: "decision", value: "deny" }).children("Deny"),
       ),
@@ -67,7 +64,6 @@ input { color: inherit; background: transparent; border: 1px solid currentColor 
 input::placeholder, p { color: light-dark(#595959, #aaa) }
 button { border: 0; color: light-dark(#fff, #000); background: light-dark(#000, #fff); cursor: pointer }
 p { margin: .75rem 0 0; font-size: .875rem }
-.return-host { display: block }
 button[value="deny"] { width: auto; justify-self: center; padding: .3rem .75rem; color: inherit; background: transparent; text-decoration: underline; font-size: .875rem }
 </style></head><body>${html}</body></html>`;
 }

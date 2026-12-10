@@ -3,10 +3,10 @@ import emptyCollection from "./empty.anki2.zst?url&inline";
 import { DurableObject } from "cloudflare:workers";
 import { Effect, Schema } from "effect";
 import type { Env } from "../alchemy.run.ts";
-import { fetchWorker } from "./oauth.ts";
 import { handleMcp } from "./mcp.ts";
 import type { AnkiTool } from "./tool.ts";
 import { handleMedia, mediaUsn } from "./media.ts";
+import { fetchWorker } from "./oauth.ts";
 import {
   authenticate,
   hostKey,

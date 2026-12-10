@@ -54,7 +54,7 @@ async def main():
                 "offset": 0,
                 "notes": [],
             }
-        http.headers["Authorization"] = "Bearer " + os.environ["OAUTH_ACCESS_TOKEN"]
+        http.headers["Authorization"] = f"Bearer {os.environ['OAUTH_ACCESS_TOKEN']}"
         async with (
             streamable_http_client(endpoint, http_client=http) as streams,
             ClientSession(*streams, read_timeout_seconds=15) as client,
