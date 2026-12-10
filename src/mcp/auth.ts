@@ -74,8 +74,6 @@ export function guard(
   if (pathname === "/mcp") {
     const caller = request.headers.get("origin");
     if (caller !== null && caller !== origin) return errorResponse("Untrusted origin", 403);
-    const bearer = /^Bearer +([^ ]+)$/i.exec(request.headers.get("authorization") ?? "");
-    if (bearer && matches(bearer[1]!, secret)) return collection();
   }
   const resource = origin + "/mcp";
   const server = new OAuthAuthorizationServer<Env>({

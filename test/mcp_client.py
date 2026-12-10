@@ -21,7 +21,6 @@ from mcp.client.streamable_http import streamable_http_client
 
 url, directory = sys.argv[1:]
 endpoint = url + "mcp"
-token = os.environ["MCP_SECRET"]
 password = os.environ["ANKI_SECRET"]
 
 
@@ -35,9 +34,10 @@ async def call(client, name, args, *, error=False):
 
 async def main():
     async with httpx2.AsyncClient() as http:
-        for headers in ({}, {"Authorization": f"Bearer {password}"}):
+        for secret in (None, password, os.environ["MCP_SECRET"]):
+            headers = {"Authorization": f"Bearer {secret}"} if secret else {}
             assert (await http.post(endpoint, headers=headers)).status_code == 401
-        http.headers["Authorization"] = f"bearer {token}"
+        http.headers["Authorization"] = f"Bearer {os.environ['OAUTH_ACCESS_TOKEN']}"
         assert (
             await http.post(endpoint, headers={"Origin": "https://other.invalid"})
         ).status_code == 403
@@ -54,7 +54,6 @@ async def main():
                 "offset": 0,
                 "notes": [],
             }
-        http.headers["Authorization"] = f"Bearer {os.environ['OAUTH_ACCESS_TOKEN']}"
         async with (
             streamable_http_client(endpoint, http_client=http) as streams,
             ClientSession(*streams, read_timeout_seconds=15) as client,
