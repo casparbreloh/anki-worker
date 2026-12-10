@@ -70,11 +70,6 @@ export function guard(
   const { pathname, origin } = new URL(request.url);
   const secret = env.MCP_SECRET;
   if (!secret) return errorResponse("MCP is disabled", 404);
-
-  if (pathname === "/mcp") {
-    const caller = request.headers.get("origin");
-    if (caller !== null && caller !== origin) return errorResponse("Untrusted origin", 403);
-  }
   const resource = origin + "/mcp";
   const server = new OAuthAuthorizationServer<Env>({
     issuer: origin,

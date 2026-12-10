@@ -155,7 +155,6 @@ const detach = async (response: Response) => {
 export const handleMcp = async (request: Request, execute: ExecuteTool): Promise<Response> => {
   const context = Context.make(Executor, execute);
   const headers = new Headers(request.headers);
-  headers.delete("origin");
   headers.delete(SESSION);
   const version = request.headers.get(VERSION);
   const body = request.method === "POST" ? await request.text() : null;
