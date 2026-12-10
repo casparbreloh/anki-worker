@@ -5,14 +5,15 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "2.0.0-beta.87",
     "@bufbuild/protobuf": "2.17.0",
+    "@cloudflare/workers-oauth-provider": "1.4.2",
     "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@zip.js/zip.js": "^2.25.1",
     "alchemy": "2.0.0-beta.87",
-    "effect": "4.1.7"
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261128.1",
-    "@effect/platform-node": "4.1.7",
+    "@effect/platform-node": "4.2.1",
     "@effect/tsgo": "0.74.1",
     "@types/node": "26.6.11",
     "miniflare": "5.20261127.0-beta",
