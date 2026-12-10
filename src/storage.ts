@@ -19,7 +19,7 @@ export class CollectionStore {
   read(): Uint8Array | undefined {
     const kv = this.storage.kv;
     const manifest = kv.get<Manifest>("collection");
-    if (!manifest) return kv.get<Uint8Array>("snapshot");
+    if (!manifest) return undefined;
     const bytes = new Uint8Array(manifest.bytes);
     for (let offset = 0; offset < bytes.length; offset += block) {
       const part = kv.get<Uint8Array>(pageKey(offset));
@@ -48,10 +48,6 @@ export class CollectionStore {
       )
         kv.delete(pageKey(offset));
       kv.put("collection", { bytes: bytes.length, meta });
-      if (!previous) {
-        kv.delete("snapshot");
-        kv.delete("revision");
-      }
     });
   }
 }

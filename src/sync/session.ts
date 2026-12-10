@@ -7,7 +7,6 @@ import {
   chunkableIds,
   type ChunkableIds,
   Graves,
-  LegacyGraves,
   nextChunk,
   pendingGraves,
   SanityCounts,
@@ -18,12 +17,9 @@ import type { Database } from "../sqlite.ts";
 import { restoredQueue } from "../mcp/cards.ts";
 import { exchangeChanges } from "./changes.ts";
 
-type SessionState = "active" | "committed" | "discarded";
-
 const StartRequest = Schema.Struct({
   minUsn: Schema.Int,
   lnewer: Schema.Boolean,
-  graves: Schema.optionalKey(LegacyGraves),
 });
 const ApplyGravesRequest = Schema.Struct({ chunk: Graves });
 const ApplyChangesRequest = Schema.Struct({ changes: Schema.Unknown });
@@ -134,10 +130,7 @@ export class SyncSession {
   private readonly clientUsn: number;
   private readonly clientIsNewer: boolean;
   private chunkIds: ChunkableIds | undefined;
-  private state: SessionState = "active";
-  get active() {
-    return this.state === "active";
-  }
+  state: "active" | "committed" | "discarded" = "active";
 
   constructor(db: Database, payload: unknown, key: string) {
     if (!key) throw reject(400, "missing skey");
@@ -150,19 +143,15 @@ export class SyncSession {
       this.serverUsn = usnOf(db);
       unburyIfDayRolledOver(db, this.serverUsn);
       this.start = pendingGraves(db, this.clientUsn);
-      if (request.graves) applyGraves(db, request.graves, this.serverUsn);
     } catch (error) {
       throw failed(error);
     }
   }
 
-  handle(
-    method: string,
-    payload: unknown,
-  ): { readonly reply: unknown; readonly state: SessionState } {
+  handle(method: string, payload: unknown): unknown {
     const run = this.operation(method, payload);
     try {
-      return { reply: run() ?? null, state: this.state };
+      return run() ?? null;
     } catch (error) {
       this.state = "discarded";
       throw failed(error);

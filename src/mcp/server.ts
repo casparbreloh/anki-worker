@@ -1,5 +1,5 @@
 /* oxlint-disable effecttsgo/unstable-api-usage */
-import { Context, Effect, Layer, Schema, SchemaAST } from "effect";
+import { Context, Effect, Layer, Schema } from "effect";
 import { McpProtocol, type McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 import { HttpRouter } from "effect/http";
 import { updateCards } from "./cards.ts";
@@ -37,18 +37,13 @@ const ankiTools = Object.entries({
   store_media: storeMediaFile,
 }) as unknown as ReadonlyArray<readonly [string, AnkiTool<Parameters>]>;
 
-const inputSchema = ({ ast }: Parameters): Parameters | undefined =>
-  SchemaAST.isObjects(ast) && ast.propertySignatures.length + ast.indexSignatures.length === 0
-    ? Tool.EmptyParams
-    : undefined;
-
 const tools: Record<string, EffectTool> = {};
 const handlers: Record<string, Toolkit.HandlersFrom<Record<string, EffectTool>>[string]> = {};
 const content: Record<string, (result: unknown) => McpSchema.CallToolResult["content"]> = {};
 for (const [name, tool] of ankiTools) {
   tools[name] = Tool.make(name, {
     description: tool.description,
-    parameters: inputSchema(tool.parameters) ?? tool.parameters,
+    parameters: tool.parameters,
     success: Schema.Unknown,
     failure: ToolError,
     dependencies: [Executor],

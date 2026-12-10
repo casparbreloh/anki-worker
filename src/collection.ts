@@ -5,7 +5,7 @@ import { Effect, Schema } from "effect";
 import type { Env } from "../alchemy.run.ts";
 import { handleMcp } from "./mcp/server.ts";
 import type { AnkiTool } from "./mcp/tool.ts";
-import { handleMedia, mediaUsn } from "./sync/media.ts";
+import { createMediaTables, handleMedia, mediaUsn } from "./sync/media.ts";
 import {
   authenticate,
   hostKey,
@@ -16,7 +16,6 @@ import {
   readBytes,
   readHeader,
   readJson,
-  readLegacyMedia,
   reject,
   reply,
   SyncError,
@@ -25,37 +24,25 @@ import { SyncSession } from "./sync/session.ts";
 import { type Database, type Engine, engine, metadata } from "./sqlite.ts";
 import { CollectionStore } from "./storage.ts";
 
-const Version = Schema.Struct({ v: Schema.Int });
 const empty = { mod: 0, scm: 0, usn: 0, empty: true };
 
 export class Collection extends DurableObject<Env> {
   private readonly store = new CollectionStore(this.ctx.storage);
   private active: SyncSession | undefined;
 
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    createMediaTables(ctx.storage);
+  }
+
   private endSession() {
     this.active?.db.close();
     this.active = undefined;
   }
 
-  private async collectionMeta(input: unknown) {
-    const version = Schema.decodeUnknownOption(Version)(input);
-    if (version._tag === "None" || version.value.v !== 11)
-      throw reject(501, "Sync version unsupported");
-    let info = this.store.meta;
-    if (!info) {
-      const previous = this.store.read();
-      if (previous) {
-        const { Database } = await engine();
-        const db = new Database(previous);
-        try {
-          info = metadata(db);
-        } finally {
-          db.close();
-        }
-      }
-    }
+  private collectionMeta() {
     return jsonReply({
-      ...(info ?? empty),
+      ...(this.store.meta ?? empty),
       ts: Math.floor(Date.now() / 1000),
       msg: "",
       cont: true,
@@ -127,18 +114,11 @@ export class Collection extends DurableObject<Env> {
     const active = this.active;
     if (!active || active.key !== key) throw reject(409, "Sync session expired. Sync again.");
     try {
-      const { reply: result, state } = active.handle(method, input);
-      if (state === "committed") {
-        const info = metadata(active.db);
-        this.store.save(active.db.export(), info);
-        this.endSession();
-      } else if (state === "discarded") {
-        this.endSession();
-      }
+      const result = active.handle(method, input);
+      if (active.state === "committed") this.store.save(active.db.export(), metadata(active.db));
       return jsonReply(result);
-    } catch (error) {
-      if (!active.active) this.endSession();
-      throw error;
+    } finally {
+      if (active.state !== "active") this.endSession();
     }
   }
 
@@ -184,11 +164,6 @@ export class Collection extends DurableObject<Env> {
       const secret = this.env.ANKI_SECRET;
       if (!secret) return yield* reject(503, "Missing server secret");
       const key = hostKey(secret);
-      if (family === "msync" && !request.headers.has("anki-sync")) {
-        const input = yield* readLegacyMedia(request, method, key);
-        const output = yield* handleMedia(this.ctx.storage, this.env.MEDIA, method, input, key);
-        return new Response(new Uint8Array(output), { headers: { "cache-control": "no-store" } });
-      }
       if (request.method !== "POST") return yield* reject(405, "Expected POST");
       const header = yield* readHeader(request);
       if (family === "sync" && method === "hostKey") {
@@ -201,12 +176,7 @@ export class Collection extends DurableObject<Env> {
         return reply(data);
       }
       const input = method === "upload" ? body : yield* readJson(body);
-      if (method === "meta")
-        return yield* Effect.tryPromise({
-          try: () => this.collectionMeta(input),
-          catch: (error) =>
-            error instanceof SyncError ? error : reject(500, "Failed to read collection metadata"),
-        });
+      if (method === "meta") return this.collectionMeta();
       const sql = yield* Effect.tryPromise({
         try: engine,
         catch: () => reject(500, "Failed to initialize collection database"),
