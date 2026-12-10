@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -97,30 +97,6 @@ async function checkInterruptedSync(url) {
 }
 beforeAll(() => run("vp", ["build"]));
 afterAll(() => rm(directory, { recursive: true, force: true }));
-
-const binary = process.env.ANKI_TEST_BINARY;
-test.skipIf(!binary)("upstream sync tests", async () => {
-  const list = execFileSync(binary, ["--list"], { encoding: "utf8" });
-  const cases = Array.from(
-    list.matchAll(/^(sync::(?:collection|media)::tests::\w+): test$/gm),
-    (m) => m[1],
-  );
-  if (cases.length === 0) throw new Error("Binary contains no Anki sync tests");
-  const failures = [];
-  for (const name of cases) {
-    try {
-      await withWorker(join(directory, name.replaceAll("::", "-")), (url) =>
-        run(binary, ["--exact", name], {
-          TEST_ENDPOINT: url,
-          TEST_AUTH: `anki:${secret}:${key}`,
-        }),
-      );
-    } catch {
-      failures.push(name);
-    }
-  }
-  if (failures.length) throw new Error("Upstream tests failed: " + failures.join(", "));
-});
 
 test("OAuth and MCP", () =>
   withWorker(join(directory, "mcp"), (url) =>

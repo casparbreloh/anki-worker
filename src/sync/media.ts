@@ -16,32 +16,19 @@ const changesLimit = 1000;
 const gcLimit = 100;
 const concurrency = 6;
 
-interface Meta {
-  readonly usn: number;
-  readonly files: number;
-}
-
 interface Entry {
   readonly csum: string;
   readonly size: number;
   readonly blob: string | null;
 }
 
-const locks = new WeakMap<DurableObjectStorage, Semaphore.Semaphore>();
-const exclusive = (storage: DurableObjectStorage) => {
-  let lock = locks.get(storage);
-  if (!lock) locks.set(storage, (lock = Semaphore.makeUnsafe(1)));
-  return <A, E, R>(effect: Effect.Effect<A, E, R>) => lock.withPermit(effect);
-};
+const lock = Semaphore.makeUnsafe(1);
+const exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => lock.withPermit(effect);
 
-const readMeta = (storage: DurableObjectStorage): Meta =>
-  storage.kv.get<Meta>(metaKey) ?? { usn: 0, files: 0 };
+export const mediaUsn = (storage: DurableObjectStorage) =>
+  storage.kv.get<{ usn: number }>(metaKey)?.usn ?? 0;
 
-export function mediaUsn(storage: DurableObjectStorage): number {
-  return readMeta(storage).usn;
-}
-
-function ensureSchema(storage: DurableObjectStorage) {
+export function createMediaTables(storage: DurableObjectStorage) {
   storage.sql.exec(`
     CREATE TABLE IF NOT EXISTS media (
       fname TEXT NOT NULL PRIMARY KEY,
@@ -118,7 +105,6 @@ const publish = Effect.fnUntraced(function* (
   if (changes.length === 0) return ok([0, mediaUsn(storage)]);
 
   const staged = yield* sql("Failed to stage media upload", () => {
-    ensureSchema(storage);
     type Addition = Extract<(typeof changes)[number], { kind: "add" }>;
     const staged = new Map<Addition, string>();
     const seen = new Set<string>();
@@ -147,7 +133,7 @@ const publish = Effect.fnUntraced(function* (
 
   const usn = yield* sql("Failed to commit media metadata", () =>
     storage.transactionSync(() => {
-      let { usn, files } = readMeta(storage);
+      let usn = mediaUsn(storage);
       for (const change of changes) {
         const existing = liveEntry(storage, change.fname);
         if (change.kind === "delete" ? !existing : existing?.csum === change.sha1) continue;
@@ -155,14 +141,12 @@ const publish = Effect.fnUntraced(function* (
         if (existing?.blob)
           storage.sql.exec("INSERT OR IGNORE INTO media_gc (key) VALUES (?)", existing.blob);
         if (change.kind === "delete") {
-          files -= 1;
           storage.sql.exec(
             "UPDATE media SET size = 0, usn = ?, blob = NULL WHERE fname = ?",
             usn,
             change.fname,
           );
         } else {
-          if (!existing) files += 1;
           const key = staged.get(change)!;
           storage.sql.exec("DELETE FROM media_gc WHERE key = ?", key);
           storage.sql.exec(
@@ -175,7 +159,7 @@ const publish = Effect.fnUntraced(function* (
           );
         }
       }
-      storage.kv.put(metaKey, { usn, files } satisfies Meta);
+      storage.kv.put(metaKey, { usn });
       return usn;
     }),
   );
@@ -200,7 +184,7 @@ export const storeMediaFile = {
         if (!data.length || data.length > 512 * 1024 || data.toString("base64") !== base64)
           return yield* reject(400, "Provide standard base64 for a file of 1 byte to 512 KiB.");
         const sha1 = createHash("sha1").update(data).digest("hex");
-        const existing = readMeta(storage).files ? liveEntry(storage, fname) : undefined;
+        const existing = liveEntry(storage, fname);
         if (existing && existing.csum !== sha1)
           return yield* reject(
             409,
@@ -211,7 +195,7 @@ export const storeMediaFile = {
             Effect.ensuring(collect(storage, bucket)),
           );
         return { filename: fname, size: data.length };
-      }).pipe(exclusive(storage)),
+      }).pipe(exclusive),
     );
   },
 } satisfies MediaTool<typeof StoreMedia>;
@@ -227,11 +211,8 @@ const download = Effect.fnUntraced(function* (
 
   const selected: Array<Entry & { fname: string; blob: string }> = [];
   let bytes = 0;
-  const hasMedia = storage.kv.get<Meta>(metaKey) !== undefined;
   for (const fname of files) {
-    const entry = hasMedia
-      ? yield* sql("Failed to look up media entries", () => liveEntry(storage, fname))
-      : undefined;
+    const entry = yield* sql("Failed to look up media entries", () => liveEntry(storage, fname));
     if (!entry?.blob) return yield* reject(409, `Missing or deleted media file: ${fname}`);
     selected.push({ ...entry, fname, blob: entry.blob });
     bytes += entry.size;
@@ -247,15 +228,11 @@ const download = Effect.fnUntraced(function* (
         );
         if (!object) {
           yield* sql("Failed to forget missing media file", () =>
-            storage.transactionSync(() => {
-              const { usn, files } = readMeta(storage);
-              const deleted = storage.sql.exec(
-                "DELETE FROM media WHERE fname = ? AND blob = ?",
-                entry.fname,
-                entry.blob,
-              ).rowsWritten;
-              if (deleted > 0) storage.kv.put(metaKey, { usn, files: files - 1 } satisfies Meta);
-            }),
+            storage.sql.exec(
+              "DELETE FROM media WHERE fname = ? AND blob = ?",
+              entry.fname,
+              entry.blob,
+            ),
           );
           return yield* reject(409, `Requested media file does not exist: ${entry.fname}`);
         }
@@ -284,7 +261,6 @@ export const handleMedia = Effect.fn("handleMedia")(function* (
       return ok({ usn: mediaUsn(storage), sk: hostKey });
     case "mediaChanges": {
       const { lastUsn } = yield* json(Changes, body, "mediaChanges");
-      if (!storage.kv.get(metaKey)) return ok([]);
       return ok(
         yield* sql("Failed to query media changes", () =>
           Array.from(
@@ -304,13 +280,18 @@ export const handleMedia = Effect.fn("handleMedia")(function* (
       return yield* unzipAndValidateUpload(body).pipe(
         Effect.flatMap((changes) => publish(storage, bucket, changes)),
         Effect.ensuring(collect(storage, bucket)),
-        exclusive(storage),
+        exclusive,
       );
     case "downloadFiles":
-      return yield* exclusive(storage)(download(storage, bucket, body));
+      return yield* exclusive(download(storage, bucket, body));
     case "mediaSanity": {
       const { local } = yield* json(Sanity, body, "mediaSanity");
-      return ok(readMeta(storage).files === local ? "OK" : "mediaSanity");
+      const files = yield* sql(
+        "Failed to count media files",
+        () =>
+          storage.sql.exec<{ n: number }>("SELECT count(*) AS n FROM media WHERE size > 0").one().n,
+      );
+      return ok(files === local ? "OK" : "mediaSanity");
     }
     default:
       return yield* reject(404, `Unknown media sync method: ${method}`);

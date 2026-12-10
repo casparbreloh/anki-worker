@@ -20,18 +20,6 @@ export const Graves = Schema.Struct({
 });
 export type Graves = typeof Graves.Type;
 
-const LegacyId = Schema.NumberFromString.check(Schema.isInt());
-export const LegacyGraves = Schema.NullOr(
-  Schema.Union([
-    Graves,
-    Schema.Struct({
-      cards: Schema.Array(LegacyId),
-      decks: Schema.Array(LegacyId),
-      notes: Schema.Array(LegacyId),
-    }),
-  ]),
-);
-
 const RevlogEntry = Schema.Tuple([
   Id,
   Id,

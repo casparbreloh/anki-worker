@@ -1,6 +1,6 @@
 import { BinaryReader, BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
 
-type Scalar = "bool" | "uint32" | "int32" | "int64" | "sint32" | "float" | "string" | "bytes";
+type Scalar = "bool" | "uint32" | "int32" | "int64" | "float" | "string" | "bytes";
 interface Field {
   readonly name: string;
   readonly no: number;
@@ -190,8 +190,6 @@ function readScalar(reader: BinaryReader, type: Scalar): unknown {
       return reader.uint32();
     case "int32":
       return reader.int32();
-    case "sint32":
-      return reader.sint32();
     case "int64":
       return int64(BigInt(reader.int64()));
     case "float":
@@ -246,8 +244,6 @@ function writeScalar(writer: BinaryWriter, type: Scalar, value: unknown) {
       return writer.uint32((value as number) >>> 0);
     case "int32":
       return writer.int32((value as number) | 0);
-    case "sint32":
-      return writer.sint32((value as number) | 0);
     case "int64":
       return writer.int64(value as number | bigint);
     case "float":

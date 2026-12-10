@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { gunzipSync, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import { Effect, Schema } from "effect";
 
 import { parseSyncJson, stringifySyncJson } from "./json.ts";
@@ -68,60 +68,17 @@ export const readBytes = Effect.fnUntraced(function* (request: Request, limit: n
   return Buffer.concat(chunks, length);
 });
 
-const decompressionError = (error: unknown, format: string) =>
-  typeof error === "object" &&
-  error !== null &&
-  "code" in error &&
-  error.code === "ERR_BUFFER_TOO_LARGE"
-    ? reject(413, "Request exceeds size limit")
-    : reject(400, `Invalid ${format} payload`);
-
 export const readBody = Effect.fnUntraced(function* (request: Request, limit: number) {
   const bytes = yield* readBytes(request, limit + 64 * 1024);
   return yield* Effect.try({
     try: () => zstdDecompressSync(bytes, { maxOutputLength: limit }),
-    catch: (error) => decompressionError(error, "Zstandard"),
-  });
-});
-
-export const readLegacyMedia = Effect.fnUntraced(function* (
-  request: Request,
-  method: string,
-  key: string,
-) {
-  if (request.method === "GET" && method === "begin") {
-    const params = new URL(request.url).searchParams;
-    if (!matches(params.get("k") ?? "", key)) return yield* reject(403, "Invalid sync key");
-    return Buffer.from(JSON.stringify({ v: params.get("v") ?? "" }));
-  }
-  if (request.method !== "POST") return yield* reject(405, "Expected POST");
-  const type = request.headers.get("content-type") ?? "";
-  if (!type.startsWith("multipart/form-data")) return yield* reject(400, "Missing media form");
-  const bytes = yield* readBytes(request, maxPayloadBytes + 64 * 1024);
-  const form = yield* Effect.tryPromise({
-    try: () =>
-      new Response(new Uint8Array(bytes), { headers: { "content-type": type } }).formData(),
-    catch: () => reject(400, "Malformed media form"),
-  });
-  const token = form.get("k") ?? form.get("sk");
-  if (typeof token !== "string" || !matches(token, key))
-    return yield* reject(403, "Invalid sync key");
-  const item = form.get("data");
-  const data =
-    typeof item === "string"
-      ? Buffer.from(item)
-      : item
-        ? Buffer.from(yield* Effect.promise(() => item.arrayBuffer()))
-        : Buffer.alloc(0);
-  if (!data.length)
-    return Buffer.from(method === "begin" ? JSON.stringify({ v: form.get("v") ?? "" }) : "{}");
-  if (form.get("c") === "0") {
-    if (data.length > maxPayloadBytes) return yield* reject(413, "Request exceeds size limit");
-    return data;
-  }
-  return yield* Effect.try({
-    try: () => gunzipSync(data, { maxOutputLength: maxPayloadBytes }),
-    catch: (error) => decompressionError(error, "gzip"),
+    catch: (error) =>
+      typeof error === "object" &&
+      error !== null &&
+      "code" in error &&
+      error.code === "ERR_BUFFER_TOO_LARGE"
+        ? reject(413, "Request exceeds size limit")
+        : reject(400, "Invalid Zstandard payload"),
   });
 });
 
