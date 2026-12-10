@@ -56,7 +56,7 @@ export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
     const response = await fetch(entry);
     assert.equal(response.status, 200);
     const html = await response.text();
-    assert.match(html, /&lt;Test client&gt;/);
+    assert.match(html, /&#60;Test client&#62;/);
     assert.match(html, /client\.example/);
     const input = html.match(/<input\b[^>]*\bname="handle"[^>]*>/)[0];
     const handle = input.match(/\bvalue="([^"]+)"/)[1];
