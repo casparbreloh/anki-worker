@@ -6,10 +6,11 @@ With Vite+, a Cloudflare account with R2 enabled, and Alchemy authenticated:
 
 ```sh
 vp install
-# In .env, set ANKI_SECRET to a strong password. Optionally set ANKI_DOMAIN to your hostname.
 vp run deploy
 ```
 
-Set Anki’s custom sync URL to the printed HTTPS address with a trailing slash. Sign in as `anki` with that password. On first sync, upload from the device that has your cards.
+In the Worker’s Cloudflare settings, add `ANKI_SECRET` under **Variables and Secrets** as a **Secret**. Optionally add a custom domain under **Domains & Routes**.
+
+In Anki, set the custom sync URL to your Worker’s HTTPS address with a trailing slash. Sign in as `anki` with your secret. On first sync, upload from the device that has your cards.
 
 Run `vp run test:sync` with uv installed. It starts Cloudflare’s local runtime and temporary Anki profiles. No Docker required. [License and notices](LICENSE)
