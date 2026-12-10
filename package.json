@@ -1,0 +1,23 @@
+{
+  "name": "anki-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "alchemy": "2.0.0-beta.87",
+    "effect": "4.1.7",
+    "sql.js": "1.17.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261128.1",
+    "@effect/platform-node": "4.1.7",
+    "@effect/tsgo": "0.74.1",
+    "@types/node": "26.6.11",
+    "@types/sql.js": "^1.4.9",
+    "miniflare": "5.20261127.0-beta",
+    "vite-plus": "1.8.0"
+  },
+  "packageManager": "pnpm@12.23.0"
+}
