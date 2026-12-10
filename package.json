@@ -3,21 +3,21 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
     "@bufbuild/protobuf": "2.17.0",
     "@cloudflare/workers-oauth-provider": "1.4.2",
     "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "@zip.js/zip.js": "^2.25.1",
-    "alchemy": "2.0.0-beta.87",
+    "alchemy": "2.0.0-beta.88",
     "effect": "4.2.1"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "5.20261128.1",
+    "@cloudflare/workers-types": "5.20261208.1",
     "@effect/platform-node": "4.2.1",
-    "@effect/tsgo": "0.74.1",
+    "@effect/tsgo": "0.76.2",
     "@types/node": "26.6.11",
-    "miniflare": "5.20261127.0-beta",
-    "vite-plus": "1.8.0"
+    "miniflare": "5.20261207.1",
+    "vite-plus": "1.9.0"
   },
-  "packageManager": "pnpm@12.23.0"
+  "packageManager": "pnpm@12.28.0"
 }

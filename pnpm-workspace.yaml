@@ -2,9 +2,8 @@ allowBuilds:
   workerd: true
 overrides:
   effect: 4.2.1
-  "@alchemy.run/cloudflare-runtime>unenv": 2.0.0-rc.24
-  "vite@*": npm:@voidzero-dev/vite-plus-core@8.3.8001
-  "vitest@*": 5.1.1
+  "vite@*": npm:@voidzero-dev/vite-plus-core@8.4.0
+  "vitest@*": 5.1.2
 permissions:
   "@cloudflare/workers-oauth-provider":
     skills: false
