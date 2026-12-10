@@ -1,21 +1,109 @@
-import { createHash, randomUUID } from "node:crypto";
-import type { Database } from "sql.js";
-import init from "sql.js/dist/sql-wasm-browser.js";
+// Anki schema 18 indexes names using the unicase collation.
+import sqlite3InitModule, { type SqlValue as NativeValue } from "@sqlite.org/sqlite-wasm";
 import wasm from "./sqlite.wasm";
+import { compareUnicase } from "./unicase.ts";
 
-export const maxBytes = 512 * 1024;
+export type SqlValue = number | string | Uint8Array | null;
+export interface Database {
+  rows(sql: string, params?: readonly SqlValue[]): SqlValue[][];
+  run(sql: string, params?: readonly SqlValue[]): void;
+  export(): Uint8Array;
+  close(): void;
+}
+export interface Engine {
+  Database: new (bytes?: Uint8Array) => Database;
+}
+
+type Sqlite3 = Awaited<ReturnType<typeof sqlite3InitModule>>;
+type Raw = InstanceType<Sqlite3["oo1"]["DB"]>;
+type InitWithWasm = (options: {
+  instantiateWasm(
+    imports: WebAssembly.Imports,
+    ready: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void,
+  ): WebAssembly.Exports;
+  print?: (message: string) => void;
+  printErr?: (message: string) => void;
+}) => Promise<Sqlite3>;
+
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+function bind(sqlite3: Sqlite3): Engine {
+  const { capi, wasm: heap } = sqlite3;
+  const collate = (_: number, n1: number, p1: number, n2: number, p2: number) => {
+    const bytes = heap.heap8u();
+    return compareUnicase(
+      decoder.decode(bytes.subarray(p1, p1 + n1)),
+      decoder.decode(bytes.subarray(p2, p2 + n2)),
+    );
+  };
+  const value = (v: NativeValue): SqlValue => {
+    if (typeof v === "bigint") throw new Error("SQL integer exceeds JavaScript precision");
+    if (v instanceof ArrayBuffer) return new Uint8Array(v);
+    if (v instanceof Int8Array) return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+    return v;
+  };
+
+  class CollectionDb implements Database {
+    readonly #db: Raw;
+    constructor(bytes?: Uint8Array) {
+      const db = new sqlite3.oo1.DB(":memory:", "c");
+      try {
+        if (bytes?.length) {
+          const copy = new Uint8Array(bytes);
+          // Anki stores collections in WAL mode; deserialized databases need the legacy
+          // journal header bytes. Anki switches back to WAL when it opens the file.
+          if (copy.length > 19 && copy[18] === 2 && copy[19] === 2) copy[18] = copy[19] = 1;
+          const pointer = heap.allocFromTypedArray(copy);
+          db.checkRc(
+            capi.sqlite3_deserialize(
+              db.pointer!,
+              "main",
+              pointer,
+              copy.length,
+              copy.length,
+              capi.SQLITE_DESERIALIZE_FREEONCLOSE | capi.SQLITE_DESERIALIZE_RESIZEABLE,
+            ),
+          );
+        }
+        db.checkRc(
+          capi.sqlite3_create_collation_v2(db.pointer!, "unicase", capi.SQLITE_UTF8, 0, collate, 0),
+        );
+      } catch (error) {
+        db.close();
+        throw error;
+      }
+      this.#db = db;
+    }
+    rows(sql: string, params: readonly SqlValue[] = []) {
+      return this.#db.selectArrays(sql, [...params]).map((row) => row.map(value));
+    }
+    run(sql: string, params: readonly SqlValue[] = []) {
+      this.#db.exec(sql, { bind: [...params] });
+    }
+    export() {
+      return capi.sqlite3_js_db_export(this.#db.pointer!);
+    }
+    close() {
+      this.#db.close();
+    }
+  }
+  return { Database: CollectionDb };
+}
+
+let loaded: Promise<Engine> | undefined;
 export const engine = () =>
-  init({
-    useOldExtensionFunctions: false,
+  (loaded ??= (sqlite3InitModule as unknown as InitWithWasm)({
     instantiateWasm(imports, ready) {
       const instance = new WebAssembly.Instance(wasm, imports);
-      ready(instance);
+      ready(instance, wasm);
       return instance.exports;
     },
-  });
+    print: () => {},
+    printErr: (message) => console.error(message),
+  }).then(bind));
 
-function row(db: Database, query: string, params: (number | string)[] = []) {
-  const result = db.exec(query, params)[0]?.values[0];
+function row(db: Database, query: string) {
+  const result = db.rows(query)[0];
   if (!result) throw new Error("Unsupported collection");
   return result;
 }
@@ -27,64 +115,4 @@ export function metadata(db: Database) {
   );
   if (ver !== 18) throw new Error("Expected Anki collection schema 18");
   return { mod: Number(mod), scm: Number(scm), usn: Number(usn), empty: Boolean(empty) };
-}
-
-// A downloaded collection carries its base revision through Anki's full-upload preparation.
-// Refuse to replace a newer snapshot when an offline phone and an agent both made edits.
-export function baseRevision(db: Database) {
-  const value = db.exec("select cast(val as text) from config where key='ankiWorkerRevision'")[0]
-    ?.values[0]?.[0];
-  return typeof value === "string" ? value : undefined;
-}
-
-export function stampRevision(db: Database) {
-  const revision = JSON.stringify(randomUUID());
-  db.run(
-    "insert or replace into config(key,usn,mtime_secs,val) select 'ankiWorkerRevision',usn,?,cast(? as blob) from col where id=1",
-    [Math.floor(Date.now() / 1000), revision],
-  );
-  return revision;
-}
-
-// The PoC accepts plain text and the stock English Basic note type in the Default deck.
-export function addBasic(db: Database, front: string, back: string) {
-  const [mid] = row(db, "select id from notetypes where name collate binary = 'Basic'");
-  if (typeof mid !== "number") throw new Error("Missing Basic note type");
-  // Infer the two-field layout from a seed note. SQLite-Wasm does not have
-  // Anki's custom "unicase" collation for its field-name index.
-  const [sample] = row(db, "select flds from notes where mid=? limit 1", [mid]);
-  const [templates] = row(db, "select count(*) from templates where ntid=?", [mid]);
-  if (typeof sample !== "string" || sample.split("\x1f").length !== 2 || templates !== 1)
-    throw new Error("Seed the collection with one standard Basic note before uploading");
-  row(db, "select id from decks where id=1");
-  const [id] = row(
-    db,
-    "select max(?, coalesce((select max(id)+1 from notes),0), coalesce((select max(id)+1 from cards),0))",
-    [Date.now()],
-  );
-  if (typeof id !== "number" || !Number.isSafeInteger(id)) throw new Error("Invalid note id");
-  const [due] = row(
-    db,
-    "select max(coalesce((select max(due)+1 from cards where type=0),1),coalesce((select cast(val as integer) from config where key='nextPos'),1))",
-  );
-  const { mod, usn } = metadata(db);
-  const updated = Math.max(Date.now(), mod + 1);
-  const seconds = Math.floor(updated / 1000);
-  const escape = (s: string) =>
-    s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-  const checksum = createHash("sha1").update(front).digest().readUInt32BE();
-  db.run(
-    "insert into notes(id,guid,mid,mod,usn,tags,flds,sfld,csum,flags,data) values(?,?,?,?,?,'',?,?,?,0,'')",
-    [id, randomUUID(), mid, seconds, usn, escape(front) + "\x1f" + escape(back), front, checksum],
-  );
-  db.run(
-    "insert into cards(id,nid,did,ord,mod,usn,type,queue,due,ivl,factor,reps,lapses,left,odue,odid,flags,data) values(?,?,1,0,?,?,0,0,?,0,0,0,0,0,0,0,0,'{}')",
-    [id, id, seconds, usn, Number(due)],
-  );
-  db.run(
-    "insert or replace into config(key,usn,mtime_secs,val) values('nextPos',?,?,cast(? as blob))",
-    [usn, seconds, String(Number(due) + 1)],
-  );
-  db.run("update col set mod=?, scm=?, usn=usn+1 where id=1", [updated, updated]);
-  return id;
 }

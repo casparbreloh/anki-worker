@@ -1,206 +1,193 @@
+import { zstdDecompressSync } from "node:zlib";
+import emptyCollection from "./empty.anki2.zst?url&inline";
 import { DurableObject } from "cloudflare:workers";
-import { createHash, timingSafeEqual } from "node:crypto";
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Effect, Schema } from "effect";
-import { z } from "zod";
 import type { Env } from "../alchemy.run.ts";
-import { addBasic, baseRevision, stampRevision, engine, maxBytes, metadata } from "./snapshot.ts";
+import { handleMedia, mediaUsn } from "./media.ts";
+import {
+  authenticate,
+  hostKey,
+  jsonReply,
+  matches,
+  maxPayloadBytes,
+  readBody,
+  readHeader,
+  readJson,
+  readLegacyMedia,
+  reject,
+  reply,
+  SyncError,
+} from "./protocol.ts";
+import { SyncSession } from "./session.ts";
+import { type Database, type Engine, engine, metadata } from "./snapshot.ts";
+import { CollectionStore } from "./storage.ts";
 
-class RequestError extends Schema.TaggedError<RequestError, { readonly brand: unique symbol }>()(
-  "RequestError",
-  {
-    status: Schema.Int,
-    message: Schema.String,
-  },
-) {}
-const invalid = (message: string, status = 400) => new RequestError({ status, message });
-const header = Schema.fromJsonString(Schema.Struct({ v: Schema.Int, k: Schema.String }));
-const credentials = Schema.fromJsonString(Schema.Struct({ u: Schema.String, p: Schema.String }));
-const digest = (s: string) => createHash("sha256").update(s).digest();
-const matches = (a: string, b: string) => timingSafeEqual(digest(a), digest(b));
-const syncReply = (data: Uint8Array | string) => {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  return new Response(new Uint8Array(zstdCompressSync(bytes)), {
-    headers: { "anki-original-size": String(bytes.length) },
-  });
-};
-
-const readBody = Effect.fn("readAnkiRequest")(function* (request: Request) {
-  const reader = request.body?.getReader();
-  if (!reader) return yield* invalid("Missing request body");
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  while (true) {
-    const part = yield* Effect.tryPromise({
-      try: () => reader.read(),
-      catch: () => invalid("Incomplete request"),
-    });
-    if (part.done) break;
-    length += part.value.length;
-    if (length > maxBytes + 1024) {
-      yield* Effect.promise(() => reader.cancel());
-      return yield* invalid("Collection exceeds proof-of-concept limit", 413);
-    }
-    chunks.push(part.value);
-  }
-  return yield* Effect.try({
-    try: () => zstdDecompressSync(Buffer.concat(chunks), { maxOutputLength: maxBytes }),
-    catch: () => invalid("Invalid or oversized zstd body"),
-  });
-});
+const Version = Schema.Struct({ v: Schema.Int });
+const empty = { mod: 0, scm: 0, usn: 0, empty: true };
 
 export class Collection extends DurableObject<Env> {
-  private snapshot() {
-    return this.ctx.storage.kv.get<Uint8Array>("snapshot");
-  }
-  private save(bytes: Uint8Array, revision: string) {
-    if (bytes.length > maxBytes) throw invalid("Collection exceeds proof-of-concept limit", 413);
-    this.ctx.storage.transactionSync(() => {
-      this.ctx.storage.kv.put("snapshot", bytes);
-      this.ctx.storage.kv.put("revision", revision);
-    });
-  }
-  // No await between reading and committing the snapshot. An exception discards the in-memory edit.
-  private changeNote(front: string, back: string) {
-    const perform = Effect.fn("addBasicNote")(function* (self: Collection) {
-      const sql = yield* Effect.promise(engine);
-      const bytes = self.snapshot();
-      if (!bytes) return yield* invalid("Upload a test collection first", 409);
-      return yield* Effect.try({
-        try() {
-          const db = new sql.Database(bytes);
-          try {
-            const id = addBasic(db, front, back);
-            const revision = stampRevision(db);
-            self.save(db.export(), revision);
-            return id;
-          } finally {
-            db.close();
-          }
-        },
-        catch: (e) => invalid(e instanceof Error ? e.message : "Could not add note"),
-      });
-    });
-    return Effect.runPromise(perform(this));
+  private readonly store = new CollectionStore(this.ctx.storage);
+  private active: SyncSession | undefined;
+
+  private endSession() {
+    this.active?.db.close();
+    this.active = undefined;
   }
 
-  private mcp(request: Request) {
-    const server = new McpServer({ name: "anki-worker", version: "0.1.0" });
-    const text = z
-      .string()
-      .trim()
-      .min(1)
-      .max(2048)
-      .refine((value) => !/\p{Cc}/u.test(value), "Expected single-line plain text");
-    server.registerTool(
-      "add_basic_note",
-      {
-        description:
-          "Create a Basic note and one new card in the Default deck. Both fields are plain text.",
-        inputSchema: { front: text, back: text },
-      },
-      ({ front, back }) =>
-        this.changeNote(front, back).then((id) => ({
-          content: [{ type: "text" as const, text: String(id) }],
-        })),
-    );
-    const transport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    return Effect.promise(() =>
-      server.connect(transport).then(() => transport.handleRequest(request)),
-    );
-  }
-
-  private route = Effect.fn("collectionRequest")(function* (self: Collection, request: Request) {
-    const path = new URL(request.url).pathname;
-    const secret = self.env.ANKI_SECRET;
-    if (!secret) return yield* invalid("Missing server secret", 503);
-    if (path === "/mcp") {
-      if (!matches(request.headers.get("authorization") ?? "", "Bearer " + secret))
-        return yield* invalid("Unauthorized", 401);
-      return yield* self.mcp(request);
-    }
-    if (!path.startsWith("/sync/") && !path.startsWith("/msync/"))
-      return yield* invalid("Unknown route", 404);
-    if (request.method !== "POST") return yield* invalid("Expected POST", 405);
-    const auth = yield* Schema.decodeUnknownEffect(header)(request.headers.get("anki-sync")).pipe(
-      Effect.mapError(() => invalid("Invalid Anki-Sync header")),
-    );
-    if (auth.v !== 11) return yield* invalid("Only sync protocol v11 is supported", 501);
-    const key = digest("anki-sync\0" + secret).toString("hex");
-    if (path === "/sync/hostKey") {
-      const body = yield* readBody(request);
-      const login = yield* Schema.decodeEffect(credentials)(body.toString("utf8")).pipe(
-        Effect.mapError(() => invalid("Invalid login")),
-      );
-      if (login.u !== "anki" || !matches(login.p, secret))
-        return yield* invalid("Invalid credentials", 403);
-      return syncReply(JSON.stringify({ key }));
-    }
-    if (!matches(auth.k, key)) return yield* invalid("Invalid sync key", 403);
-    if (path === "/sync/download") {
-      const bytes = self.snapshot();
-      if (!bytes) return yield* invalid("No collection uploaded", 409);
-      return syncReply(bytes);
-    }
-    if (path === "/sync/upload") {
-      const bytes = yield* readBody(request);
-      const sql = yield* Effect.promise(engine);
-      const message = yield* Effect.try({
-        try() {
-          const db = new sql.Database(bytes);
-          try {
-            metadata(db);
-            const current = self.ctx.storage.kv.get<string>("revision");
-            if (current && current !== baseRevision(db))
-              return "Upload refused: another device or agent changed the collection. Export local edits before downloading.";
-            const revision = stampRevision(db);
-            self.save(db.export(), revision);
-            return "OK";
-          } finally {
-            db.close();
-          }
-        },
-        catch: (e) =>
-          e instanceof RequestError ? e : invalid("Invalid schema-18 Anki collection"),
-      });
-      return syncReply(message);
-    }
-    if (path === "/sync/meta") {
-      const sql = yield* Effect.promise(engine);
-      const bytes = self.snapshot();
-      let info = { mod: 0, scm: 0, usn: 0, empty: true };
-      if (bytes) {
-        const db = new sql.Database(bytes);
+  private async collectionMeta(input: unknown) {
+    const version = Schema.decodeUnknownOption(Version)(input);
+    if (version._tag === "None" || version.value.v !== 11)
+      throw reject(501, "Sync version unsupported");
+    let info = this.store.meta;
+    if (!info) {
+      const previous = this.store.read();
+      if (previous) {
+        const { Database } = await engine();
+        const db = new Database(previous);
         try {
           info = metadata(db);
         } finally {
           db.close();
         }
       }
-      return syncReply(
-        JSON.stringify({
-          ...info,
-          ts: Math.floor(Date.now() / 1000),
-          msg: "",
-          cont: true,
-          hostNum: 0,
-          media_usn: 0,
-        }),
-      );
     }
-    return yield* invalid("This prototype supports full transfers only", 501);
-  });
+    return jsonReply({
+      ...(info ?? empty),
+      ts: Math.floor(Date.now() / 1000),
+      msg: "",
+      cont: true,
+      hostNum: 0,
+      media_usn: mediaUsn(this.ctx.storage),
+    });
+  }
+
+  private handleCollection(sql: Engine, method: string, key: string, input: unknown): Response {
+    if (method === "abort") {
+      if (this.active?.key === key) this.endSession();
+      return jsonReply(null);
+    }
+    if (method === "upload") {
+      this.endSession();
+      if (!(input instanceof Uint8Array)) throw reject(400, "Invalid upload");
+      let db: Database | undefined;
+      let info: ReturnType<typeof metadata>;
+      try {
+        db = new sql.Database(input);
+        info = metadata(db);
+        // Verify every b-tree before atomically replacing the last good collection.
+        if (db.rows("PRAGMA integrity_check(1)")[0]?.[0] !== "ok") throw new Error();
+        // A valid SQLite file can still be missing Anki's required tables.
+        db.run(
+          "SELECT 1 FROM notes, cards, col, revlog, graves, config, tags, decks, deck_config, notetypes, templates, fields LIMIT 0",
+        );
+      } catch {
+        return reply("Your upload was corrupt. Please use Check Database, or restore from backup.");
+      } finally {
+        db?.close();
+      }
+      this.store.save(input, info);
+      return reply("OK");
+    }
+    if (method === "download" || method === "start") {
+      this.endSession();
+      const bytes = this.store.read();
+      // The bundled schema-18 seed was created by Anki 26.11 with an empty profile.
+      const db = new sql.Database(
+        bytes ??
+          zstdDecompressSync(
+            Buffer.from(emptyCollection.slice(emptyCollection.indexOf(",") + 1), "base64"),
+          ),
+      );
+      if (!bytes)
+        db.run("UPDATE col SET crt=?, scm=? WHERE id=1", [
+          Math.floor(Date.now() / 86400000) * 86400,
+          Date.now(),
+        ]);
+      try {
+        if (method === "download") {
+          db.run("UPDATE col SET usn=usn+1 WHERE id=1");
+          const info = metadata(db);
+          const data = db.export();
+          this.store.save(data, info);
+          return reply(data);
+        }
+        if (!key) throw reject(400, "Missing session key");
+        const session = new SyncSession(db, input, key);
+        const response = jsonReply(session.start);
+        this.active = session;
+        return response;
+      } finally {
+        if (this.active?.db !== db) db.close();
+      }
+    }
+    const active = this.active;
+    if (!active || active.key !== key) throw reject(409, "Sync session expired. Sync again.");
+    try {
+      const { reply: result, state } = active.handle(key, method, input);
+      if (state === "committed") {
+        const info = metadata(active.db);
+        this.store.save(active.db.export(), info);
+        this.endSession();
+      } else if (state === "discarded") {
+        this.endSession();
+      }
+      return jsonReply(result);
+    } catch (error) {
+      if (!active.active) this.endSession();
+      throw error;
+    }
+  }
 
   override fetch(request: Request) {
+    const run = Effect.gen({ self: this }, function* () {
+      const [, family, method, extra] = new URL(request.url).pathname.split("/");
+      if ((family !== "sync" && family !== "msync") || !method || extra !== undefined)
+        return yield* reject(404, "Unknown route");
+      const secret = this.env.ANKI_SECRET;
+      if (!secret) return yield* reject(503, "Missing server secret");
+      const key = hostKey(secret);
+      if (family === "msync" && !request.headers.has("anki-sync")) {
+        const input = yield* readLegacyMedia(request, method, key);
+        const output = yield* handleMedia(this.ctx.storage, this.env.MEDIA, method, input, key);
+        return new Response(new Uint8Array(output), { headers: { "cache-control": "no-store" } });
+      }
+      if (request.method !== "POST") return yield* reject(405, "Expected POST");
+      const header = yield* readHeader(request);
+      if (family === "sync" && method === "hostKey") {
+        return jsonReply(yield* authenticate(yield* readBody(request, 4096), secret));
+      }
+      if (!matches(header.k, key)) return yield* reject(403, "Invalid sync key");
+      const body = yield* readBody(request, maxPayloadBytes);
+      if (family === "msync") {
+        const data = yield* handleMedia(this.ctx.storage, this.env.MEDIA, method, body, key);
+        return reply(data);
+      }
+      const input = method === "upload" ? body : yield* readJson(body);
+      if (method === "meta")
+        return yield* Effect.tryPromise({
+          try: () => this.collectionMeta(input),
+          catch: (error) =>
+            error instanceof SyncError ? error : reject(500, "Failed to read collection metadata"),
+        });
+      const sql = yield* Effect.tryPromise({
+        try: engine,
+        catch: () => reject(500, "Failed to initialize collection database"),
+      });
+      return yield* Effect.try({
+        try: () => this.handleCollection(sql, method, header.s, input),
+        catch: (error) =>
+          error instanceof SyncError ? error : reject(500, "Collection operation failed"),
+      });
+    });
     return Effect.runPromise(
-      this.route(this, request).pipe(
-        Effect.catchTag("RequestError", (e) =>
-          Effect.succeed(new Response(e.message, { status: e.status })),
+      run.pipe(
+        Effect.catch((error) =>
+          Effect.succeed(
+            new Response(error.message, {
+              status: error.status,
+              headers: { "cache-control": "no-store" },
+            }),
+          ),
         ),
       ),
     );

@@ -1,1 +1,1 @@
-../node_modules/sql.js/dist/sql-wasm-browser.wasm
+../node_modules/@sqlite.org/sqlite-wasm/dist/sqlite3.wasm

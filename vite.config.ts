@@ -1,9 +1,9 @@
 import { recommended } from "@effect/tsgo/oxlint-presets";
 import { defineConfig } from "vite-plus";
+import { sqliteWorkerd } from "./sqlite-workerd.ts";
 
 export default defineConfig({
-  // sql.js probes the browser script URL even when we supply a compiled Wasm module.
-  define: { "self.location.href": JSON.stringify("file:///worker.mjs") },
+  plugins: [sqliteWorkerd()],
   lint: { extends: [recommended], options: { typeCheck: true } },
   build: {
     ssr: "src/worker.ts",
@@ -16,8 +16,8 @@ export default defineConfig({
   ssr: { noExternal: true, resolve: { conditions: ["workerd", "browser", "module"] } },
   run: {
     tasks: {
-      deploy: { command: "vp build && alchemy deploy", cache: false },
-      poc: { command: "vp build && node test/poc.mjs", cache: false },
+      deploy: { command: "vp build && alchemy deploy --stage prod", cache: false },
+      "test:sync": { command: "vp build && node test/sync.mjs", cache: false },
     },
   },
 });
