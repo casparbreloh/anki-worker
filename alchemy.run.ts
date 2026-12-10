@@ -8,7 +8,7 @@ const env = {
   OAUTH_KV: Cloudflare.KV.Namespace("OAuth"),
   MEDIA: Cloudflare.R2.Bucket("Media"),
 };
-export type Env = Cloudflare.InferEnv<typeof env> & { ANKI_SECRET?: string; MCP_SECRET?: string };
+export type Env = Cloudflare.InferEnv<typeof env> & { ANKI_SECRET?: string };
 
 export default Alchemy.Stack(
   "anki-worker",

@@ -39,7 +39,7 @@ async function authorize(request: Request, oauth: OAuthHelpers, secret: string) 
     }
     if (decision !== "approve") return errorResponse("Choose Allow or Deny.", 400);
     if (!matches(form.get("secret") ?? "", secret))
-      return errorResponse("Incorrect MCP secret. Go back and try again.", 403);
+      return errorResponse("Incorrect secret. Go back and try again.", 403);
 
     const approved = await oauth.approveConsent(request, handle);
     const { redirectTo } = await oauth.completeAuthorization({
@@ -68,8 +68,8 @@ export function guard(
   collection: () => Promise<Response>,
 ) {
   const { pathname, origin } = new URL(request.url);
-  const secret = env.MCP_SECRET;
-  if (!secret) return errorResponse("MCP is disabled", 404);
+  const secret = env.ANKI_SECRET;
+  if (!secret) return errorResponse("Missing server secret", 503);
   const resource = origin + "/mcp";
   const server = new OAuthAuthorizationServer<Env>({
     issuer: origin,

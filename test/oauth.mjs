@@ -4,7 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 const post = (url, fields, headers = {}) =>
   fetch(url, { method: "POST", redirect: "manual", headers, body: new URLSearchParams(fields) });
 
-export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
+export async function checkOAuth(url, secret, exercise) {
   const origin = new URL(url).origin;
   const resource = new URL("mcp", url).href;
   const challenge = await fetch(resource);
@@ -60,16 +60,16 @@ export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
     const input = html.match(/<input\b[^>]*\bname="handle"[^>]*>/)[0];
     const handle = input.match(/\bvalue="([^"]+)"/)[1];
     const cookie = response.headers.getSetCookie()[0].split(";")[0];
-    return (decision, secret, headers = { cookie }) =>
-      post(server.authorization_endpoint, { decision, secret, handle }, headers);
+    return (decision, entered, headers = { cookie }) =>
+      post(server.authorization_endpoint, { decision, secret: entered, handle }, headers);
   }
   const denied = await (await consentForm())("deny", "");
   assert.equal(denied.status, 303);
   assert.equal(new URL(denied.headers.get("location")).searchParams.get("error"), "access_denied");
   const submit = await consentForm();
-  assert.equal((await submit("approve", syncSecret)).status, 403);
-  assert.equal((await submit("approve", ownerSecret, {})).status, 400);
-  const allowed = await submit("approve", ownerSecret);
+  assert.equal((await submit("approve", "wrong")).status, 403);
+  assert.equal((await submit("approve", secret, {})).status, 400);
+  const allowed = await submit("approve", secret);
   assert.equal(allowed.status, 303);
   const callback = new URL(allowed.headers.get("location"));
   assert.equal(callback.origin + callback.pathname, redirectUri);
