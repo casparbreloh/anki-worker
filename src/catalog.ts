@@ -1,8 +1,3 @@
-// Collection catalog plus conservative deck, preset and note type edits, following Anki
-// 26.11 rslib (decks/addupdate.rs, deckconfig/update.rs, notetype/mod.rs). Stored config
-// blobs are patched field by field, so values this worker does not model survive. An edit
-// that upstream would follow with card generation, rescheduling or a schema change is
-// rejected instead.
 import { BinaryReader } from "@bufbuild/protobuf/wire";
 import { Schema } from "effect";
 import { blob, fixDeckConfig, nativeDeckName } from "./changes.ts";
@@ -17,15 +12,8 @@ const count = (db: Database, sql: string, params: SqlValue[]) =>
   Number(db.rows(sql, params)[0]?.[0] ?? 0);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-// Protobuf patching -------------------------------------------------------------------
-
 type Patch = Record<string, unknown>;
 
-/**
- * Re-encodes only the fields named in `changes`. Every other field, including ones this
- * worker does not know, is copied through byte for byte. A message-typed field takes a
- * nested patch. Its occurrences are merged as protobuf does.
- */
 function patch(spec: P.Message, bytes: Uint8Array, changes: Patch): Uint8Array {
   const fields = spec.fields.filter((field) => field.name in changes);
   const byNo = new Map(fields.map((field) => [field.no, field]));
@@ -76,8 +64,6 @@ function concat(parts: readonly Uint8Array[]) {
   return out;
 }
 
-// Decks ---------------------------------------------------------------------------------
-
 interface Deck {
   id: number;
   name: string;
@@ -107,12 +93,10 @@ function summarizeDeck(db: Database, deck: Deck) {
   return { ...base, presetId: Number(deck.normal.configId), ...(description && { description }) };
 }
 
-/** NativeDeckName::from_human_name(), refusing components it would rename to "blank". */
 function deckName(name: string) {
   if (name.split("::").some((part) => nativeDeckName(part) === "blank" && !part.includes("blank")))
     throw new Error("Deck names cannot have blank '::' components.");
   const native = nativeDeckName(name);
-  // first_existing_parent() refuses to walk more than 11 levels.
   if (native.split("\x1f").length > 11) throw new Error("Decks nest at most 11 levels deep.");
   return native;
 }
@@ -122,7 +106,6 @@ const parentName = (native: string) => {
   return at === -1 ? undefined : native.slice(0, at);
 };
 
-/** match_or_create_parents(): reuse the stored spelling of the closest existing parent. */
 function matchParent(db: Database, native: string) {
   for (let parent = parentName(native); parent !== undefined; parent = parentName(parent)) {
     const found = deckWhere(db, "name", parent);
@@ -147,7 +130,6 @@ function insertDeck(
       [Date.now()],
     )[0]![0],
   );
-  // Deck::new_normal().
   const common = P.encode(P.DeckCommon, { studyCollapsed: true, browserCollapsed: true });
   const kind = P.encode(P.DeckKind, { normal: { configId: presetId, description } });
   db.run("insert into decks (id, name, mtime_secs, usn, common, kind) values (?, ?, ?, ?, ?, ?)", [
@@ -161,13 +143,10 @@ function insertDeck(
   return id;
 }
 
-/** create_missing_parents(). */
 function createMissingParents(db: Database, native: string, usn: number) {
   for (let parent = parentName(native); parent !== undefined; parent = parentName(parent))
     if (!deckWhere(db, "name", parent)) insertDeck(db, parent, 1, "", usn);
 }
-
-// Presets -------------------------------------------------------------------------------
 
 const presetSettings = [
   "newPerDay",
@@ -201,7 +180,6 @@ function summarizePreset(db: Database, id: number, name: string, bytes: Uint8Arr
   };
 }
 
-/** What update_deck_configs() compares before it re-sorts, adjusts steps or recomputes FSRS state. */
 function schedulingInputs(config: P.Decoded, deckRetention: unknown) {
   const params = [config.fsrsParams6, config.fsrsParams5, config.fsrsParams4] as number[][];
   return {
@@ -228,9 +206,6 @@ function assertPresetSwitchKeepsSchedule(db: Database, deck: Deck, presetId: num
     );
 }
 
-// Note types ----------------------------------------------------------------------------
-
-/** notetype/mod.rs SPECIAL_FIELDS. */
 const specialFields = new Set([
   "FrontSide",
   "Card",
@@ -244,7 +219,6 @@ const specialFields = new Set([
 const isClozeConditional = (key: string) =>
   /^c\+?\d+$/u.test(key) && Number(key.slice(1)) <= 0xffff_ffff;
 
-/** find_field_references(…, cloze_only = false, with_conditionals = true). */
 function fieldRefs(nodes: readonly TemplateNode[], out = new Set<string>()) {
   for (const node of nodes) {
     if (node.type === "replacement") out.add(node.key);
@@ -256,7 +230,6 @@ function fieldRefs(nodes: readonly TemplateNode[], out = new Set<string>()) {
   return out;
 }
 
-/** The {{…}} structure of a template; everything card generation and requirements read. */
 const directives = (nodes: readonly TemplateNode[]): unknown[] =>
   nodes.flatMap((node): unknown[] =>
     node.type === "text"
@@ -306,7 +279,6 @@ function loadNoteType(db: Database, id: number) {
 }
 type NoteType = ReturnType<typeof loadNoteType>;
 
-/** check_templates(): fronts unique, every side parses, known fields only, cloze present. */
 function checkTemplates(nt: NoteType) {
   const fronts = new Map<string, number>();
   nt.templates.forEach((t, index) => {
@@ -345,8 +317,6 @@ function summarizeNoteType(db: Database, nt: NoteType, withTemplates: boolean) {
     ...(withTemplates && { css: nt.css }),
   };
 }
-
-// Tools ---------------------------------------------------------------------------------
 
 const Id = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const Limit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9999 }));
@@ -425,7 +395,6 @@ const saveDeck = defineTool({
       const clash = deckWhere(db, "name", target);
       if (clash && clash.id !== deck.id)
         throw new Error(`Deck "${human(clash.name)}" (id ${clash.id}) already exists.`);
-      // rename_child_decks(): every subdeck keeps its suffix under the new name.
       const children = db.rows(`${deckColumns} where name >= ? and name < ? order by name`, [
         `${deck.name}\x1f`,
         `${deck.name}\x20`,
@@ -451,7 +420,6 @@ const saveDeck = defineTool({
       kind,
       deck.id,
     ]);
-    // The old name may have been an ancestor of the new one (A -> A::B).
     if (rename) createMissingParents(db, target, usn);
     return {
       created: false,
@@ -546,8 +514,6 @@ const updateNoteType = defineTool({
       return { changed: false, noteType: summarizeNoteType(db, nt, true) };
     if (edited.size) checkTemplates(nt);
 
-    // Fronts keep their directives, so card requirements and generated cards are unchanged;
-    // template rows keep their own mtime and usn as in rslib.
     for (const t of edited)
       db.run("update templates set config = ? where ntid = ? and ord = ?", [
         patch(P.TemplateConfig, t.bytes, { qFormat: t.front, aFormat: t.back }),

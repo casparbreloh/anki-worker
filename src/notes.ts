@@ -1,7 +1,3 @@
-// Note tools: add, update, delete and find notes directly in the staged schema 18
-// collection, mirroring rslib 26.11 (notes/mod.rs, notetype/cardgen.rs, template.rs,
-// cloze.rs, tags/register.rs). Every modified row takes the collection's current USN;
-// the caller owns the transaction, `col.mod` and persistence.
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
 import { normalizeField, prepareNote, stripHtmlPreservingMediaFilenames } from "./chunks.ts";
@@ -10,8 +6,6 @@ import * as P from "./proto.ts";
 import type { Database, SqlValue } from "./snapshot.ts";
 import { defineTool } from "./tool.ts";
 import { compareUnicase } from "./unicase.ts";
-
-// Small helpers ---------------------------------------------------------------------------
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -23,11 +17,8 @@ const blob = (value: SqlValue | undefined) =>
   value instanceof Uint8Array ? value : encoder.encode(typeof value === "string" ? value : "");
 const first = (db: Database, sql: string, params: SqlValue[] = []) => db.rows(sql, params)[0];
 const colUsn = (db: Database) => num(first(db, "select usn from col")?.[0]);
-/** Rust's str::trim: Unicode White_Space only. */
 const trimUnicode = (text: string) => text.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
 const humanDeckName = (native: string) => native.split("\x1f").join("::");
-
-// Config ----------------------------------------------------------------------------------
 
 function getConfig(db: Database, key: string): unknown {
   const row = first(db, "select val from config where key = ?", [key]);
@@ -39,7 +30,6 @@ function getConfig(db: Database, key: string): unknown {
   }
 }
 
-/** set_config(): unchanged values are left alone. */
 function setConfig(db: Database, key: string, value: unknown, usn: number) {
   const json = JSON.stringify(value);
   const existing = first(db, "select val from config where key = ?", [key]);
@@ -52,10 +42,8 @@ function setConfig(db: Database, key: string, value: unknown, usn: number) {
   ]);
 }
 
-/** BoolKey::NormalizeNoteText defaults to true. */
 const normalizeText = (db: Database) => getConfig(db, "normalize_note_text") !== false;
 
-/** get_and_update_next_card_position(). */
 function nextCardPosition(db: Database, usn: number) {
   const stored = getConfig(db, "nextPos");
   const pos =
@@ -66,12 +54,9 @@ function nextCardPosition(db: Database, usn: number) {
   return pos;
 }
 
-// Decks -----------------------------------------------------------------------------------
-
 interface Deck {
   id: number;
   name: string;
-  /** Deck options preset; undefined for filtered decks. */
   configId: number | undefined;
 }
 
@@ -103,7 +88,6 @@ function deckByName(db: Database, name: string) {
   return deck;
 }
 
-/** Deck and its subdecks, as Anki's `deck:` search matches them. */
 function deckTree(db: Database, name: string) {
   const root = deckByName(db, name);
   const prefix = `${root.name}::`;
@@ -114,7 +98,6 @@ function deckTree(db: Database, name: string) {
   );
 }
 
-/** NewCardInsertOrder of the deck's preset, falling back to the default preset like rslib. */
 function insertsRandomly(db: Database, configId: number) {
   const row =
     first(db, "select config from deck_config where id = ?", [configId]) ??
@@ -122,8 +105,6 @@ function insertsRandomly(db: Database, configId: number) {
   if (!row) return false;
   return Number(P.decode(P.DeckConfigInner, blob(row[0])).newCardInsertOrder) === 1;
 }
-
-// Notetypes -------------------------------------------------------------------------------
 
 interface Template {
   ord: number;
@@ -175,7 +156,6 @@ function notetypeFromRow(db: Database, row: SqlValue[]): Notetype {
           ord: num(ord),
           name: str(name),
           parsed: parseTemplate(String(t.qFormat)),
-          // int64 ids beyond 2^53 cannot name a real deck row here.
           targetDeckId: typeof target === "number" ? target : 0,
         };
       }),
@@ -185,9 +165,6 @@ function notetypeFromRow(db: Database, row: SqlValue[]): Notetype {
 const NotetypeKind = { normal: 0, cloze: 1 } as const;
 const imageOcclusionStockKind = 6;
 
-// Templates (template.rs) ----------------------------------------------------------------
-
-/** A parsed template node; text and `<!-- -->` comments are both `text`. */
 export type Node =
   | { type: "text" }
   | { type: "replacement"; key: string; filters: string[] }
@@ -278,7 +255,6 @@ function parseNodes(tokens: Iterator<Token>, open: string | undefined): Node[] {
   return nodes;
 }
 
-/** ParsedTemplate::from_text(); a template that fails to parse never generates cards. */
 export function parseTemplate(text: string): Node[] | undefined {
   try {
     return parseNodes(templateTokens(text), undefined);
@@ -288,7 +264,6 @@ export function parseTemplate(text: string): Node[] | undefined {
   }
 }
 
-/** template_is_empty(…, check_negated = true). */
 function templateIsEmpty(nonempty: ReadonlySet<string>, nodes: readonly Node[]): boolean {
   for (const node of nodes) {
     switch (node.type) {
@@ -308,7 +283,6 @@ function templateIsEmpty(nonempty: ReadonlySet<string>, nodes: readonly Node[]):
   return true;
 }
 
-/** Fields the first template passes through the `cloze` filter. */
 export function clozeFieldNames(nodes: readonly Node[], out = new Set<string>()) {
   for (const node of nodes) {
     if (node.type === "replacement" && node.filters.includes("cloze")) out.add(node.key);
@@ -318,7 +292,6 @@ export function clozeFieldNames(nodes: readonly Node[], out = new Set<string>())
   return out;
 }
 
-/** template.rs field_is_empty(). */
 const fieldIsEmpty = (text: string) => /^(?:[\t\n\v\f\r ]|<\/?(?:br|div) ?\/?>)*$/iu.test(text);
 
 const specialFields = [
@@ -332,14 +305,11 @@ const specialFields = [
   "CardID",
 ];
 
-// Clozes (cloze.rs) -----------------------------------------------------------------------
-
 interface Cloze {
   ordinals: number[];
   children: Cloze[];
 }
 
-/** Parses `{{c1,2::` at `at`, returning the ordinals and the length consumed. */
 function openCloze(text: string, at: number) {
   if (!text.startsWith("{{c", at)) return undefined;
   let i = at + 3;
@@ -357,11 +327,9 @@ function openCloze(text: string, at: number) {
   return { ordinals, length: i + 2 - at };
 }
 
-/** tokenize() + parse_text_with_clozes(), keeping only the cloze structure. */
 function parseClozes(text: string): Cloze[] {
   const output: Cloze[] = [];
   const open: Cloze[] = [];
-  // MathJaxState: `}}` inside \( \) or \[ \] only closes a cloze opened in that expression.
   let mathjax: { close: string; id: number } | undefined;
   let nextId = 0;
   const regions: (number | undefined)[] = [];
@@ -398,7 +366,6 @@ function parseClozes(text: string): Cloze[] {
       if (closed) (open.at(-1)?.children ?? output).push(closed);
       at += 2;
     } else {
-      // normal_text(): advance until an open marker or a closable `}}`.
       while (at < text.length) {
         if (openCloze(text, at) || (canClose() && text.startsWith("}}", at))) break;
         at += consumeDelimiter(at) ?? (text.codePointAt(at)! > 0xffff ? 2 : 1);
@@ -418,11 +385,8 @@ function addClozeNumbers(clozes: readonly Cloze[], out: Set<number>) {
 const containsCloze = (text: string) =>
   parseClozes(text).some((cloze) => cloze.ordinals.some((o) => o !== 0));
 
-// Tags (tags/register.rs) ----------------------------------------------------------------
-
 const splitTags = (tags: string) => tags.split(/[ 　]/u).filter(Boolean);
 
-/** canonify_tags(): register each tag, then dedupe and sort case-insensitively. */
 function canonifyTags(db: Database, tags: readonly string[], usn: number) {
   const seen: string[] = [];
   for (const raw of tags.flatMap(splitTags)) {
@@ -434,9 +398,6 @@ function canonifyTags(db: Database, tags: readonly string[], usn: number) {
 
 const joinTags = (tags: readonly string[]) => (tags.length ? ` ${tags.join(" ")} ` : "");
 
-// Notes -----------------------------------------------------------------------------------
-
-/** base91_u64(): a random u64 in Anki's base-91 alphabet. */
 function guid() {
   const table =
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&()*+,-./:;<=>?@[]^_`{|}~";
@@ -449,7 +410,6 @@ function guid() {
   return out;
 }
 
-/** normalize_field(): strip invalid control characters, then NFC if enabled. */
 const normalizeFields = (fields: readonly string[], nfc: boolean) =>
   fields.map((field) => (nfc ? normalizeField(field).normalize("NFC") : normalizeField(field)));
 
@@ -474,7 +434,6 @@ function fieldValues(
   return values;
 }
 
-/** note_fields_check(), refusing everything except NoteFieldsState::Normal. */
 function checkFields(
   db: Database,
   notetype: Notetype,
@@ -486,7 +445,6 @@ function checkFields(
     notetype.kind === NotetypeKind.cloze
       ? clozeFieldNames(notetype.templates[0]?.parsed ?? [])
       : new Set<string>();
-  // field_cloze_check(): the first field with a misplaced cloze decides the state.
   let hasCloze = false;
   let misplaced: string | undefined;
   for (const [i, field] of fields.entries()) {
@@ -524,7 +482,6 @@ interface ExistingCard {
   positionIfNew: number | undefined;
 }
 
-/** CardGenContext::new_cards_required(…, ensure_not_empty = true). */
 function cardsRequired(
   notetype: Notetype,
   fields: readonly string[],
@@ -575,7 +532,6 @@ function cardsRequired(
   return { cards, rendered, due };
 }
 
-/** add_generated_cards(): place each card, sharing one new-card position per note. */
 function addCards(
   db: Database,
   noteId: number,
@@ -583,13 +539,10 @@ function addCards(
   fallbackDeckId: number | undefined,
   usn: number,
 ) {
-  // rslib's CardGenCache: one raw position per note, and random_position() is seeded by it,
-  // so every card of the note gets the same due number.
   let raw: number | undefined;
   let random: number | undefined;
   const added: { cardId: number; ord: number; deckId: number }[] = [];
   for (const card of required.cards) {
-    // deck_for_adding(): the override, then the fallback, then Default; never filtered.
     const deck = [card.deckId, fallbackDeckId, 1]
       .filter((id): id is number => id !== undefined)
       .map((id) => getDeck(db, id))
@@ -661,15 +614,11 @@ function writableNotetype(notetype: Notetype) {
   return notetype;
 }
 
-// Schemas ---------------------------------------------------------------------------------
-
 const Fields = Schema.Record(Schema.String, Schema.String).annotate({
   description: 'Field values by field name, as HTML. Example: {"Front": "…", "Back": "…"}.',
 });
 const Tags = Schema.Array(Schema.String);
 const NoteId = Schema.Int.check(Schema.isGreaterThan(0));
-
-// Tools -----------------------------------------------------------------------------------
 
 const addNotes = defineTool({
   description:
@@ -797,7 +746,6 @@ const updateNotes = defineTool({
         }
         if (input.addTags) tagInput = [...tagInput, ...input.addTags];
         const fieldsChanged = fields.some((f, i) => f !== oldFields[i]);
-        // Compare before registering, so an unchanged note leaves the tag list alone.
         const tagsChanged =
           input.tags !== undefined || input.addTags !== undefined || input.removeTags !== undefined
             ? joinTags(tagInput) !== joinTags(oldTags)
@@ -868,7 +816,6 @@ const deleteNotes = defineTool({
         missing.push(noteId);
         continue;
       }
-      // remove_notes_inner(): each card and then the note leave a grave for sync.
       for (const [cardId] of db.rows("select id from cards where nid = ?", [noteId])) {
         db.run("delete from cards where id = ?", [cardId!]);
         db.run("insert or ignore into graves (usn, oid, type) values (?, ?, 0)", [usn, cardId!]);

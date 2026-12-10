@@ -2,7 +2,7 @@
 # requires-python = ">=3.11,<3.15"
 # dependencies = ["anki==26.11"]
 # ///
-"""Drive two independent installations through the official Anki HTTP client."""
+
 import os
 import sys
 import time
@@ -10,7 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from anki.collection import Collection
-from anki.sync_pb2 import FullUploadOrDownloadRequest, SyncCollectionResponse as Sync
+from anki.sync_pb2 import FullUploadOrDownloadRequest
+from anki.sync_pb2 import SyncCollectionResponse as Sync
 
 phase, url, directory = sys.argv[1:]
 root = Path(directory)
@@ -31,7 +32,9 @@ def device(name):
 def full(col, auth, *, upload):
     col.close_for_full_sync()
     try:
-        col._backend.full_upload_or_download(FullUploadOrDownloadRequest(auth=auth, upload=upload))
+        col._backend.full_upload_or_download(
+            FullUploadOrDownloadRequest(auth=auth, upload=upload)
+        )
     finally:
         col.reopen(after_full_sync=True)
 
@@ -63,23 +66,27 @@ def edited_note(col):
     return col.get_note(notes[0])
 
 
-# First boot: establish one common base and transfer media to a fresh client.
 if phase == "seed":
     with device("a") as (a, auth):
         add(a, "Capital", "Berlin")
         a.media.write_data("map.png", b"sample media")
-        assert a.sync_collection(auth, False).required in (Sync.FULL_SYNC, Sync.FULL_UPLOAD)
+        assert a.sync_collection(auth, False).required in (
+            Sync.FULL_SYNC,
+            Sync.FULL_UPLOAD,
+        )
         full(a, auth, upload=True)
         sync_media(a, auth)
     with device("b") as (b, auth):
-        assert b.sync_collection(auth, False).required in (Sync.FULL_SYNC, Sync.FULL_DOWNLOAD)
+        assert b.sync_collection(auth, False).required in (
+            Sync.FULL_SYNC,
+            Sync.FULL_DOWNLOAD,
+        )
         full(b, auth, upload=False)
         sync_media(b, auth)
         assert edited_note(b)["Back"] == "Berlin"
         assert (Path(b.media.dir()) / "map.png").read_bytes() == b"sample media"
     print("Initial collection and media transfer passed.")
 
-# Normal sync after restart: independent offline edits, reviews, decks, tags and >1 chunk.
 elif phase == "sync":
     with device("a") as (a, aa), device("b") as (b, ba):
         note = edited_note(a)
@@ -88,7 +95,12 @@ elif phase == "sync":
         a.update_note(note)
         deck_id = a.decks.id("Language::German")
         for i in range(260):
-            add(a, f"Wort {i}", "x" * (3 * 1024 * 1024) if i == 1 else f"Meaning {i}", deck_id)
+            add(
+                a,
+                f"Wort {i}",
+                "x" * (3 * 1024 * 1024) if i == 1 else f"Meaning {i}",
+                deck_id,
+            )
         card = edited_note(b).cards()[0]
         card.start_timer()
         b.sched.answerCard(card, 3)
@@ -100,7 +112,9 @@ elif phase == "sync":
             note = edited_note(col)
             assert note["Back"] == "Berlin, Germany" and "places" in note.tags
             assert note.cards()[0].reps == 1
-            assert col.db.scalar("select count(*) from revlog where cid=?", card.id) == 1
+            assert (
+                col.db.scalar("select count(*) from revlog where cid=?", card.id) == 1
+            )
         b.remove_notes(b.find_notes('"front:Wort 17"'))
         b.media.trash_files(["map.png"])
         sync(b, ba)
@@ -127,12 +141,16 @@ elif phase == "sync":
         received = b.models.by_name("Vocabulary")
         assert received["tmpls"][0]["qfmt"] == "<b>{{Front}}</b>"
         for key in ("flds", "tmpls"):
-            assert [field["id"] for field in source[key]] == [field["id"] for field in received[key]]
+            assert [field["id"] for field in source[key]] == [
+                field["id"] for field in received[key]
+            ]
         assert b.decks.get_config(1)["new"]["perDay"] == 37
         assert b.get_config("testDictionary") == {"language": "de", "markup": True}
         (root / "note-id").write_text(str(edited_note(b).id))
 
-    print("Incremental changes, reviews, multiple chunks, deck, tags and deletions passed.")
+    print(
+        "Incremental changes, reviews, multiple chunks, deck, tags and deletions passed."
+    )
 
 elif phase == "restore":
     with device("fresh") as (col, auth):

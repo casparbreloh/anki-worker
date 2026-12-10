@@ -11,7 +11,7 @@ import { maxPayloadBytes, reject, SyncError } from "./protocol.ts";
 
 const MAX_MEDIA_FILENAME_BYTES = 255;
 export const MAX_MEDIA_FILES_IN_ZIP = 25;
-export const MEDIA_SYNC_TARGET_ZIP_BYTES = 2_621_440; // 2.5 MiB
+export const MEDIA_SYNC_TARGET_ZIP_BYTES = 2.5 * 1024 * 1024;
 const MAX_META_BYTES = 50 * 1024;
 const MAX_INDIVIDUAL_MEDIA_FILE_BYTES = 12 * 1024 * 1024;
 

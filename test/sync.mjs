@@ -93,7 +93,6 @@ async function checkInterruptedSync(url) {
   const note = Number(await readFile(join(directory, "note-id"), "utf8"));
   const staged = await post("applyGraves", { chunk: { cards: [], notes: [note], decks: [] } });
   assert.equal(staged.status, 200);
-  // Dispose this isolate before finish. The next one must serve the last commit.
 }
 try {
   const binary = process.env.ANKI_TEST_BINARY;

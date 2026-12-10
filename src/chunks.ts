@@ -1,16 +1,9 @@
-// Row-level parts of Anki's v11 normal sync: rslib/src/sync/collection/{graves,chunks,
-// sanity}.rs plus the storage and text helpers they call. Everything runs synchronously
-// against the session's staged database. Failures throw plain errors; the session turns
-// them into upstream's "op failed" response.
 import { createHash } from "node:crypto";
 import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import { Schema } from "effect";
 import type { Database, SqlValue } from "./snapshot.ts";
 
-/** rslib CHUNK_SIZE: objects per chunk message. */
 const chunkSize = 250;
-
-// Request schemas -----------------------------------------------------------------------
 
 const Id = Schema.Int;
 const Usn = Schema.Int;
@@ -18,7 +11,6 @@ const Unsigned = (maximum: number) => Schema.Int.check(Schema.isBetween({ minimu
 const u8 = Unsigned(0xff);
 const u16 = Unsigned(0xffff);
 const u32 = Unsigned(0xffffffff);
-/** serde deserialize_int_from_number: an integer, or a float truncated like `f64 as i64`. */
 const IntFromNumber = Schema.Finite;
 
 export const Graves = Schema.Struct({
@@ -28,7 +20,6 @@ export const Graves = Schema.Struct({
 });
 export type Graves = typeof Graves.Type;
 
-/** start's deprecated `graves`: null, ids, or (old AnkiMobile) ids as strings. */
 const LegacyId = Schema.NumberFromString.check(Schema.isInt());
 export const LegacyGraves = Schema.NullOr(
   Schema.Union([
@@ -42,48 +33,48 @@ export const LegacyGraves = Schema.NullOr(
 );
 
 const RevlogEntry = Schema.Tuple([
-  Id, // id
-  Id, // cid
-  Usn, // usn
-  u8, // ease
-  IntFromNumber, // ivl: i32
-  IntFromNumber, // lastIvl: i32
-  IntFromNumber, // factor: u32
-  IntFromNumber, // time: u32
-  Schema.optionalKey(Schema.Unknown), // type: default, default_on_invalid
+  Id,
+  Id,
+  Usn,
+  u8,
+  IntFromNumber,
+  IntFromNumber,
+  IntFromNumber,
+  IntFromNumber,
+  Schema.optionalKey(Schema.Unknown),
 ]);
 const CardEntry = Schema.Tuple([
-  Id, // id
-  Id, // nid
-  Id, // did
-  u16, // ord
-  IntFromNumber, // mod: i64
-  Usn, // usn
-  Schema.Literals([0, 1, 2, 3]), // type
-  Schema.Literals([-3, -2, -1, 0, 1, 2, 3, 4]), // queue
-  IntFromNumber, // due: i32
-  IntFromNumber, // ivl: u32
-  u16, // factor
-  u32, // reps
-  u32, // lapses
-  u32, // left
-  IntFromNumber, // odue: i32
-  Id, // odid
-  u8, // flags
-  Schema.String, // data
+  Id,
+  Id,
+  Id,
+  u16,
+  IntFromNumber,
+  Usn,
+  Schema.Literals([0, 1, 2, 3]),
+  Schema.Literals([-3, -2, -1, 0, 1, 2, 3, 4]),
+  IntFromNumber,
+  IntFromNumber,
+  u16,
+  u32,
+  u32,
+  u32,
+  IntFromNumber,
+  Id,
+  u8,
+  Schema.String,
 ]);
 const NoteEntry = Schema.Tuple([
-  Id, // id
-  Schema.String, // guid
-  Id, // mid
-  Schema.Int, // mod
-  Usn, // usn
-  Schema.String, // tags
-  Schema.String, // flds
-  Schema.String, // sfld: ignored, recomputed
-  Schema.String, // csum: ignored, recomputed
-  u32, // flags: ignored, stored as 0
-  Schema.String, // data: ignored, stored as ""
+  Id,
+  Schema.String,
+  Id,
+  Schema.Int,
+  Usn,
+  Schema.String,
+  Schema.String,
+  Schema.String,
+  Schema.String,
+  u32,
+  Schema.String,
 ]);
 export const Chunk = Schema.Struct({
   done: Schema.optionalKey(Schema.Boolean),
@@ -95,35 +86,28 @@ export type Chunk = typeof Chunk.Type;
 
 const Count = u32;
 export const SanityCounts = Schema.Tuple([
-  Schema.Tuple([Count, Count, Count]), // due counts: new, learn, review
-  Count, // cards
-  Count, // notes
-  Count, // revlog
-  Count, // graves
-  Count, // models
-  Count, // decks
-  Count, // deck_config
+  Schema.Tuple([Count, Count, Count]),
+  Count,
+  Count,
+  Count,
+  Count,
+  Count,
+  Count,
+  Count,
 ]);
 type SanityCounts = typeof SanityCounts.Type;
 
-// SQL -----------------------------------------------------------------------------------
-
-/** Usn::pending_object_clause / is_pending_sync. */
 const pendingClause = (usn: number) => (usn === -1 ? "usn = ?" : "usn >= ?");
 const isPendingSync = (usn: number, pending: number) =>
   pending === -1 ? usn === -1 : usn >= pending;
 
-// Rust integer casts: `as i32` wraps; FromI64 for u32 clamps negatives first.
 const i32 = (n: number) => Math.trunc(n) | 0;
 const u32Of = (n: number) => Math.max(0, Math.trunc(n)) >>> 0;
 const integer = (value: SqlValue | undefined) =>
   typeof value === "number" ? Math.trunc(value) : 0;
 
-// Graves --------------------------------------------------------------------------------
-
 const GraveKind = { card: 0, note: 1, deck: 2 } as const;
 
-/** storage.pending_graves(). */
 export function pendingGraves(db: Database, pendingUsn: number): Graves {
   const out = { cards: [] as number[], notes: [] as number[], decks: [] as number[] };
   for (const [oid, kind] of db.rows(
@@ -144,7 +128,6 @@ export function pendingGraves(db: Database, pendingUsn: number): Graves {
   return out;
 }
 
-/** Collection::apply_graves(). */
 export function applyGraves(db: Database, graves: Graves, usn: number) {
   const remove = (table: string, ids: readonly number[], kind: number) => {
     for (const id of ids) {
@@ -157,15 +140,12 @@ export function applyGraves(db: Database, graves: Graves, usn: number) {
   remove("decks", graves.decks, GraveKind.deck);
 }
 
-// Server -> client chunks ---------------------------------------------------------------
-
 export interface ChunkableIds {
   revlog: number[];
   cards: number[];
   notes: number[];
 }
 
-/** Collection::get_chunkable_ids(). */
 export function chunkableIds(db: Database, pendingUsn: number): ChunkableIds {
   const pending = (table: string) =>
     db
@@ -180,7 +160,6 @@ function row(db: Database, sql: string, id: number) {
   return found;
 }
 
-/** Collection::get_chunk() on the server: rows keep their own USNs. */
 export function nextChunk(db: Database, pending: ChunkableIds) {
   let limit = chunkSize;
   const revlogIds: number[] = [];
@@ -222,7 +201,6 @@ export function nextChunk(db: Database, pending: ChunkableIds) {
       const data = card[17];
       return [...card.slice(0, 17), cardData(typeof data === "string" ? data : "")];
     });
-  // From<Note> for NoteEntry: tags re-joined; sfld, csum, flags and data blanked.
   if (noteIds.length)
     chunk.notes = noteIds.map((id) => {
       const [nid, guid, mid, mtime, usn, tags, flds] = row(
@@ -235,13 +213,9 @@ export function nextChunk(db: Database, pending: ChunkableIds) {
   return chunk;
 }
 
-/** RevlogReviewKind (0-5); anything else falls back to Learning. */
 const reviewKind = (kind: unknown) =>
   typeof kind === "number" && Number.isInteger(kind) && kind >= 0 && kind <= 5 ? kind : 0;
 
-// Client -> server chunks ---------------------------------------------------------------
-
-/** Collection::apply_chunk(): revlog is append-only; cards and notes merge by mtime. */
 export function applyChunk(db: Database, chunk: Chunk, pendingUsn: number) {
   for (const [id, cid, usn, ease, ivl, lastIvl, factor, time, kind] of chunk.revlog ?? [])
     db.run(
@@ -294,15 +268,11 @@ export function applyChunk(db: Database, chunk: Chunk, pendingUsn: number) {
   }
 }
 
-/** tags::split_tags + join_tags. */
 function joinTags(tags: string) {
   const list = tags.split(/[ 　]/u).filter(Boolean);
   return list.length ? ` ${list.join(" ")} ` : "";
 }
 
-// Card data -----------------------------------------------------------------------------
-
-/** CardData fields in serialisation order, with their `round_to_places` precision. */
 const cardDataFields = [
   ["pos", "u32"],
   ["s", 4],
@@ -312,10 +282,6 @@ const cardDataFields = [
   ["lrt", "i64"],
 ] as const;
 
-/**
- * CardData::from_str + convert_to_json, the round trip rslib applies to the `data` column
- * whenever it reads or writes a card. Invalid values drop out; unknown keys are discarded.
- */
 export function cardData(text: string): string {
   let value: unknown;
   try {
@@ -323,7 +289,6 @@ export function cardData(text: string): string {
   } catch {
     return "{}";
   }
-  // serde also accepts a struct as a sequence of its fields.
   const keys = [...cardDataFields.map(([key]) => key), "cd"];
   if (Array.isArray(value)) {
     if (value.length > keys.length) return "{}";
@@ -331,7 +296,6 @@ export function cardData(text: string): string {
   }
   if (typeof value !== "object" || value === null) return "{}";
   const input = value as Record<string, unknown>;
-  // `cd` is a plain String: present but not a string fails the whole parse.
   const custom = "cd" in input ? input.cd : "";
   if (typeof custom !== "string") return "{}";
 
@@ -347,7 +311,6 @@ export function cardData(text: string): string {
       parsed.set(key, formatF32(roundF32(Math.fround(item), kind)));
     }
   }
-  // memory_state() keeps stability and difficulty only as a pair.
   if (!parsed.has("s") || !parsed.has("d")) {
     parsed.delete("s");
     parsed.delete("d");
@@ -357,14 +320,12 @@ export function cardData(text: string): string {
   return `{${out.join(",")}}`;
 }
 
-/** round_to_places in f32 arithmetic; Rust's round() goes half away from zero. */
 function roundF32(value: number, places: number) {
   const factor = 10 ** places;
   const scaled = Math.fround(value * factor);
   return Math.fround((Math.sign(scaled) * Math.round(Math.abs(scaled))) / factor);
 }
 
-/** serde_json's f32 output: ryu's shortest round-trip digits in its "pretty" layout. */
 function formatF32(value: number) {
   if (!Number.isFinite(value)) return "null";
   if (value === 0) return Object.is(value, -0) ? "-0.0" : "0.0";
@@ -375,7 +336,7 @@ function formatF32(value: number) {
     .split("e");
   const digits = mantissa.replace(".", "").replace(/0+$/u, "") || "0";
   const length = digits.length;
-  const kk = Number(exponent) + 1; // 10^(kk-1) <= |value| < 10^kk
+  const kk = Number(exponent) + 1;
   const sign = value < 0 ? "-" : "";
   if (kk >= length && kk <= 13) return `${sign}${digits.padEnd(kk, "0")}.0`;
   if (kk > 0 && kk <= 13) return `${sign}${digits.slice(0, kk)}.${digits.slice(kk)}`;
@@ -384,9 +345,6 @@ function formatF32(value: number) {
   return `${sign}${digits[0]}${rest}e${kk - 1}`;
 }
 
-// Notes ---------------------------------------------------------------------------------
-
-/** Notetype.config protobuf field 2, `sort_field_idx` (uint32); last occurrence wins. */
 function sortFieldIndex(config: Uint8Array) {
   try {
     const reader = new BinaryReader(config);
@@ -402,11 +360,9 @@ function sortFieldIndex(config: Uint8Array) {
   }
 }
 
-/** normalize_field(): drop ASCII control characters other than tab and newline. */
 export const normalizeField = (field: string) =>
   field.replace(/\p{Cc}/gu, (c) => (c === "\t" || c === "\n" || c > "\x7f" ? c : ""));
 
-/** Note::prepare_for_update(notetype, normalize_text = false). */
 export function prepareNote(db: Database, notetypeId: number, flds: string) {
   const config = db.rows("select config from notetypes where id = ?", [notetypeId])[0]?.[0];
   if (!(config instanceof Uint8Array)) throw new Error("note missing notetype");
@@ -420,17 +376,14 @@ export function prepareNote(db: Database, notetypeId: number, flds: string) {
   return {
     fields: fields.join("\x1f"),
     sortField: index === 0 ? first : stripHtmlPreservingMediaFilenames(fields[index] ?? ""),
-    // field_checksum(): first 32 bits of SHA-1.
     checksum: createHash("sha1").update(first, "utf8").digest().readUInt32BE(0),
   };
 }
 
-// text.rs HTML_MEDIA_TAGS and HTML.
 const htmlMediaTags =
   /<\b(?:img|audio|video|object|source)\b(?:[^>]|"[^"]+?"|'[^']+?')+?\b(?:src|data)\b=(?:"([^"]+?)"[^>]*>|'([^']+?)'[^>]*>|([^ >]+?)(?: [^>]*>|>))/gisu;
 const htmlTags = /<!--.*?-->|<style.*?>.*?<\/style>|<script.*?>.*?<\/script>|<.*?>/gisu;
 
-/** text::strip_html_preserving_media_filenames(). */
 export function stripHtmlPreservingMediaFilenames(html: string) {
   const media = html.replace(
     htmlMediaTags,
@@ -439,7 +392,6 @@ export function stripHtmlPreservingMediaFilenames(html: string) {
   return decodeEntities(media.replace(htmlTags, ""));
 }
 
-/** htmlescape 0.3.1 NAMED_ENTITIES. */
 const namedEntities = new Map(
   `AElig:c6 Aacute:c1 Acirc:c2 Agrave:c0 Alpha:391 Aring:c5 Atilde:c3 Auml:c4 Beta:392
   Ccedil:c7 Chi:3a7 Dagger:2021 Delta:394 ETH:d0 Eacute:c9 Ecirc:ca Egrave:c8 Epsilon:395
@@ -477,13 +429,8 @@ const namedEntities = new Map(
     }),
 );
 
-/** Any character run up to `;` after `&#` (decimal) or `&#x` (lowercase x only, hex). */
 const numericEntity = /^#(?:x([0-9a-fA-F]+)|([0-9]+))$/u;
 
-/**
- * text::decode_entities(): htmlescape::decode_html, which rejects the whole string on any
- * unknown, malformed or unterminated `&` escape, then non-breaking spaces become spaces.
- */
 function decodeEntities(text: string) {
   if (!text.includes("&")) return text;
   let out = "";
@@ -496,7 +443,6 @@ function decodeEntities(text: string) {
     const numeric = numericEntity.exec(name);
     if (numeric) {
       const code = Number.parseInt(numeric[1] ?? numeric[2] ?? "", numeric[1] ? 16 : 10);
-      // u32::from_str_radix + char::from_u32
       if (code <= 0x10ffff && (code < 0xd800 || code > 0xdfff))
         decoded = String.fromCodePoint(code);
     } else if (!name.startsWith("#")) {
@@ -509,9 +455,6 @@ function decodeEntities(text: string) {
   return (out + text.slice(start)).replaceAll(" ", " ");
 }
 
-// Sanity check --------------------------------------------------------------------------
-
-/** storage.sanity_check_info(), which refuses to count while any row is still usn -1. */
 function sanityCheckInfo(db: Database): SanityCounts {
   const tables = [
     "cards",
@@ -539,11 +482,9 @@ function sanityCheckInfo(db: Database): SanityCounts {
   ];
 }
 
-/** Due counts and graves are no longer compared. */
 const comparable = ([, cards, notes, revlog, , models, decks, deckConfig]: SanityCounts) =>
   [[0, 0, 0], cards, notes, revlog, 0, models, decks, deckConfig] as const;
 
-/** server_sanity_check(). */
 export function sanityCheck(db: Database, client: SanityCounts) {
   let server: SanityCounts;
   try {

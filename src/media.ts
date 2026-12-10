@@ -11,17 +11,6 @@ import {
 import type { MediaTool } from "./tool.ts";
 import { reject, SyncError } from "./protocol.ts";
 
-// Server media state mirrors upstream's media.db: one row per filename, size 0 marks a
-// deletion, and the last USN plus nonempty file count are kept alongside. Blob bytes live
-// in R2 under a fresh immutable key per upload, so a published row never points at a key
-// that is later overwritten.
-//
-// Crash safety: a key is recorded in media_gc before its R2 put. Publishing a row removes
-// the key from media_gc in the same transaction that updates the metadata, and replacing
-// or deleting a row adds the old key. Anything left in media_gc (failed puts, lost
-// processes, superseded blobs) is deleted from R2 by a later upload, unless still referenced.
-// Uploads and downloads hold a per-object permit so collection never races staging/reads.
-
 const metaKey = "media/meta";
 const changesLimit = 1000;
 const gcLimit = 100;
@@ -67,7 +56,6 @@ function ensureSchema(storage: DurableObjectStorage) {
   `);
 }
 
-/** Nonempty entry, or undefined. Callers check meta first, so the table exists. */
 const liveEntry = (storage: DurableObjectStorage, fname: string): Entry | undefined =>
   storage.sql
     .exec<Entry & Record<string, SqlStorageValue>>(
@@ -100,7 +88,6 @@ const Sanity = Schema.fromJsonString(
   Schema.Struct({ local: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }),
 );
 
-/** Deletes unreferenced queued blobs. Best effort; leftovers retry on the next upload. */
 const collect = (storage: DurableObjectStorage, bucket: R2Bucket) =>
   Effect.gen(function* () {
     const keys = yield* sql("Failed to read media GC queue", () =>
@@ -130,8 +117,6 @@ const publish = Effect.fnUntraced(function* (
 ): Effect.fn.Return<Uint8Array, SyncError> {
   if (changes.length === 0) return ok([0, mediaUsn(storage)]);
 
-  // Stage only additions that differ from the current row; the transaction below replays
-  // the batch in order like upstream, so any staged key it ends up not using stays queued.
   const staged = yield* sql("Failed to stage media upload", () => {
     ensureSchema(storage);
     type Addition = Extract<(typeof changes)[number], { kind: "add" }>;
@@ -154,7 +139,6 @@ const publish = Effect.fnUntraced(function* (
   });
   if (staged.size > 0) {
     yield* r2("Failed to persist media staging", () => storage.sync());
-    // Finish each immutable put before cleanup can remove a staged key on failure.
     for (const [change, key] of staged)
       yield* r2("Failed to write media blob", () =>
         bucket.put(key, change.data, { sha1: change.sha1 }),
@@ -262,7 +246,6 @@ const download = Effect.fnUntraced(function* (
           bucket.get(entry.blob),
         );
         if (!object) {
-          // Like upstream: forget the row without a deletion record so it cannot propagate.
           yield* sql("Failed to forget missing media file", () =>
             storage.transactionSync(() => {
               const { usn, files } = readMeta(storage);

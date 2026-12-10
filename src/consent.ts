@@ -1,4 +1,3 @@
-// Effect UI is marked experimental in the pinned release.
 /* oxlint-disable effecttsgo/experimental-api-usage */
 import type { ConsentDescription } from "@cloudflare/workers-oauth-provider";
 import { Effect, Schema } from "effect";

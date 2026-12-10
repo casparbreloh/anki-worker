@@ -1,13 +1,3 @@
-// Anki registers a SQLite collation named "unicase" (rslib/src/storage/sqlite.rs) that
-// compares `UniCase::new(a).cmp(&UniCase::new(b))` from the unicase 2.6.0 crate. Names in
-// decks, notetypes, fields, templates, deck_config and tags are indexed with it, so the
-// server must order strings exactly the same way or the index b-trees Anki reads back
-// would be inconsistent.
-//
-// The table below is unicase 2.6.0's case-folding map, dumped by running the crate's own
-// `lookup` over every char (Unicode 12, full folding). Each entry is
-// `<hex key delta>=<hex offsets of folded chars from the key>`. Three-char folds keep the
-// crate's iterator order (third char first), which is what Anki's comparisons see.
 const table =
   "41=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20," +
   "1=20,1=20,1=20,1=20,1=20,1=20,1=20,5b=307,b=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20,1=20" +
@@ -129,7 +119,6 @@ function* folded(s: string) {
   }
 }
 
-/** Rust `Ord` for `UniCase<&str>`: compare case-folded code points lexicographically. */
 export function compareUnicase(a: string, b: string): number {
   if (isAscii(a) && isAscii(b)) {
     const x = a.toLowerCase();

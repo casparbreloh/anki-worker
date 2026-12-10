@@ -1,7 +1,3 @@
-// Server side of Anki's stateful v11 normal sync (rslib/src/sync/collection/*.rs and
-// sync/http_server/{handlers,user}.rs). A session owns one staged database from /sync/start
-// until `finish` commits it or an abort, failed operation or bad sanity check discards it.
-// The caller persists `db` when `handle` reports "committed" and closes it otherwise.
 import { Schema } from "effect";
 import {
   applyChunk,
@@ -27,17 +23,14 @@ type SessionState = "active" | "committed" | "discarded";
 const StartRequest = Schema.Struct({
   minUsn: Schema.Int,
   lnewer: Schema.Boolean,
-  // Used by old clients, and still by AnkiDroid.
   graves: Schema.optionalKey(LegacyGraves),
 });
 const ApplyGravesRequest = Schema.Struct({ chunk: Graves });
 const ApplyChangesRequest = Schema.Struct({ changes: Schema.Unknown });
 const ApplyChunkRequest = Schema.Struct({ chunk: Chunk });
 const SanityCheckRequest = Schema.Struct({ client: SanityCounts });
-/** Rust serializes its empty PhantomData field as {"_pad":null}. */
 const EmptyInput = Schema.Struct({ _pad: Schema.optionalKey(Schema.Null) });
 
-/** SyncRequest::json(): a malformed body is a 400 that leaves the session alone. */
 function decode<S extends Schema.Decoder<unknown>>(
   schema: S,
   input: unknown,
@@ -59,9 +52,6 @@ function usnOf(db: Database) {
   return usn;
 }
 
-// Day rollover ---------------------------------------------------------------------------
-
-/** Config values are JSON blobs; a missing, non-blob or invalid value reads as None. */
 function configInt(db: Database, key: string, min: number, max: number) {
   const value = db.rows("select val from config where key = ?", [key])[0]?.[0];
   if (!(value instanceof Uint8Array)) return undefined;
@@ -77,7 +67,6 @@ function configInt(db: Database, key: string, min: number, max: number) {
   }
 }
 
-/** Collection::set_config(): stamped with the collection USN, skipped when unchanged. */
 function setConfig(db: Database, key: string, value: number, usn: number, now: number) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
   const current = db.rows("select val from config where key = ?", [key])[0]?.[0];
@@ -91,30 +80,25 @@ function setConfig(db: Database, key: string, value: number, usn: number, now: n
 }
 
 const i32Max = 2 ** 31 - 1;
-/** Minutes west of UTC, if FixedOffset::west_opt accepts it. */
 function utcOffset(db: Database, key: string) {
   const minutes = configInt(db, key, -i32Max - 1, i32Max);
   return minutes !== undefined && Math.abs(minutes * 60) < 86_400 ? minutes * 60 : undefined;
 }
 
-/** scheduler/timing.rs sched_timing_today(): days elapsed since collection creation. */
 function daysElapsed(db: Database, usn: number, now: number) {
   const crt = Number(db.rows("select crt from col")[0]?.[0]);
-  // On the server the configured offset wins, falling back to UTC.
   const west = utcOffset(db, "localOffset") ?? 0;
   const localDay = (secs: number, offsetWest: number) => Math.floor((secs - offsetWest) / 86_400);
 
   if (configInt(db, "schedVer", 1, 2) !== 2) return Math.trunc((now - crt) / 86_400) >>> 0;
   let rollover = configInt(db, "rollover", 0, 0xff);
   if (rollover === undefined) {
-    // An older Anki version failed to set this.
     setConfig(db, "rollover", 4, usn, now);
     rollover = 4;
   }
   const rolloverSecs = Math.min(rollover, 23) * 3600;
   const creationWest = utcOffset(db, "creationOffset");
   if (creationWest === undefined) {
-    // Legacy cutoff: the creation day's rollover, measured in the current offset.
     const crtRollover = localDay(crt, west) * 86_400 + rolloverSecs + west;
     return Math.trunc((now - crtRollover) / 86_400) >>> 0;
   }
@@ -124,11 +108,6 @@ function daysElapsed(db: Database, usn: number, now: number) {
   return Math.max(days, 0);
 }
 
-/**
- * Collection::unbury_if_day_rolled_over(), run by server_start. Buried cards return to the
- * queue their type implies without being marked modified; rslib's card write still
- * normalises their `data`.
- */
 function unburyIfDayRolledOver(db: Database, usn: number) {
   const now = Math.floor(Date.now() / 1000);
   const today = daysElapsed(db, usn, now);
@@ -137,8 +116,6 @@ function unburyIfDayRolledOver(db: Database, usn: number) {
   for (const [id, type, due, data] of db.rows(
     "select id, type, due, data from cards where queue in (-2, -3)",
   )) {
-    // Card::restore_queue_from_type(): learning cards due as a timestamp go to the intraday
-    // learn queue, otherwise to day learn.
     const queue = restoredQueue(Number(type), Number(due));
     db.run("update cards set queue = ?, data = ? where id = ?", [
       queue,
@@ -149,16 +126,11 @@ function unburyIfDayRolledOver(db: Database, usn: number) {
   setConfig(db, "lastUnburied", today, usn, now);
 }
 
-// Session --------------------------------------------------------------------------------
-
 export class SyncSession {
-  /** Response body for /sync/start: server tombstones the client has not seen. */
   readonly start: Graves;
   readonly db: Database;
   readonly key: string;
-  /** col.usn at start; stamps everything this session writes. */
   private readonly serverUsn: number;
-  /** The client's USN at its last sync; server rows at or above it are pending. */
   private readonly clientUsn: number;
   private readonly clientIsNewer: boolean;
   private chunkIds: ChunkableIds | undefined;
@@ -167,7 +139,6 @@ export class SyncSession {
     return this.state === "active";
   }
 
-  /** server_start(). `db` must be a private copy of the stored collection. */
   constructor(db: Database, payload: unknown, key: string) {
     if (!key) throw reject(400, "missing skey");
     const request = decode(StartRequest, payload);
@@ -185,11 +156,6 @@ export class SyncSession {
     }
   }
 
-  /**
-   * One stateful sync request. Status codes follow the upstream handlers: 400 for a
-   * malformed body or failed operation (clients show "check database"), 409 when no
-   * session with this key is active. A failed operation also discards the session.
-   */
   handle(
     method: string,
     payload: unknown,
@@ -203,7 +169,6 @@ export class SyncSession {
     }
   }
 
-  /** Decode before mutating so malformed requests leave the session usable. */
   private operation(method: string, payload: unknown): () => unknown {
     switch (method) {
       case "applyGraves": {
@@ -229,7 +194,6 @@ export class SyncSession {
         const { client } = decode(SanityCheckRequest, payload);
         return () => {
           const result = sanityCheck(this.db, client);
-          // Upstream drops the open collection without waiting for the client's abort.
           if (result.status === "bad") this.state = "discarded";
           return result;
         };
@@ -237,7 +201,6 @@ export class SyncSession {
       case "finish":
         decode(EmptyInput, payload, true);
         return () => {
-          // server_finish(): last sync time, next USN and modification time.
           const now = Date.now();
           this.db.run("update col set ls = ?, usn = usn + 1, mod = ?", [now, now]);
           this.state = "committed";
@@ -249,7 +212,6 @@ export class SyncSession {
   }
 }
 
-/** with_sync_state(): an operation error becomes "op failed" (400). */
 const failed = (error: unknown) =>
   error instanceof SyncError
     ? error

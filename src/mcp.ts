@@ -1,4 +1,3 @@
-// The MCP APIs are still marked unstable in the pinned Effect release.
 /* oxlint-disable effecttsgo/unstable-api-usage */
 import { Context, Effect, Layer, Schema, SchemaAST } from "effect";
 import { McpProtocol, type McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
@@ -31,7 +30,6 @@ type EffectTool = Tool.Tool<
   Executor
 >;
 
-// Widened once: Effect decodes arguments with each tool's own `parameters`.
 const ankiTools = Object.entries({
   ...notesTools,
   ...catalogTools,
@@ -39,7 +37,6 @@ const ankiTools = Object.entries({
   store_media: storeMediaFile,
 }) as unknown as ReadonlyArray<readonly [string, AnkiTool<Parameters>]>;
 
-// MCP needs an object root, which `Schema.Struct({})` does not encode to.
 const inputSchema = ({ ast }: Parameters): Parameters | undefined =>
   SchemaAST.isObjects(ast) && ast.propertySignatures.length + ast.indexSignatures.length === 0
     ? Tool.EmptyParams
@@ -66,7 +63,6 @@ for (const [name, tool] of ankiTools) {
         new ToolError({ message: cause instanceof Error ? cause.message : String(cause) }),
     });
   });
-  // JSON text without `outputSchema` suits every revision and result shape.
   content[name] = (result) => [{ type: "text", text: JSON.stringify(result) }];
 }
 
@@ -105,9 +101,6 @@ const sessionless = HttpRouter.toWebHandler(
   { disableLogger: true },
 );
 
-// Older clients negotiate via initialize. Their protocol permits a sessionless
-// server, but Effect's transport needs a session internally. Create that session
-// for one request so no fibers or client capabilities leak across Worker calls.
 const makeSessionful = () =>
   HttpRouter.toWebHandler(
     McpServer.layerHttp({
@@ -157,7 +150,6 @@ const rpc = (request: Request, version: string, message: object, session?: strin
     }),
   );
 
-// Buffer the body so the per-request server can be disposed before returning.
 const detach = async (response: Response) => {
   const headers = new Headers(response.headers);
   headers.delete(SESSION);
