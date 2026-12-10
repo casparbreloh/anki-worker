@@ -1,7 +1,7 @@
 import type { Schema } from "effect";
 import type { Database } from "./snapshot.ts";
 
-export interface CollectionTool<S extends Schema.Top> {
+interface CollectionTool<S extends Schema.Top> {
   readonly description: string;
   readonly parameters: S;
   readonly write: boolean;

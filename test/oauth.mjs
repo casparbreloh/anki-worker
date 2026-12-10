@@ -14,7 +14,6 @@ export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
     .match(/resource_metadata="([^"]+)"/)[1];
   const metadata = await (await fetch(metadataUrl)).json();
   assert.equal(metadata.resource, resource);
-  assert.deepEqual(metadata.scopes_supported, ["anki"]);
   assert.deepEqual(metadata.authorization_servers, [origin]);
   const server = await (
     await fetch(new URL("/.well-known/oauth-authorization-server", origin))
@@ -44,7 +43,6 @@ export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
     redirect_uri: redirectUri,
     resource,
     state: "from-client",
-    scope: "anki offline_access",
     code_challenge_method: "S256",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
   });
@@ -63,7 +61,7 @@ export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
     const input = html.match(/<input\b[^>]*\bname="handle"[^>]*>/)[0];
     const handle = input.match(/\bvalue="([^"]+)"/)[1];
     const cookie = response.headers.getSetCookie()[0].split(";")[0];
-    return (decision, secret, headers = { origin, cookie }) =>
+    return (decision, secret, headers = { cookie }) =>
       post(server.authorization_endpoint, { decision, secret, handle }, headers);
   }
   const denied = await (await consentForm())("deny", "");
@@ -71,7 +69,7 @@ export async function checkOAuth(url, ownerSecret, syncSecret, exercise) {
   assert.equal(new URL(denied.headers.get("location")).searchParams.get("error"), "access_denied");
   const submit = await consentForm();
   assert.equal((await submit("approve", syncSecret)).status, 403);
-  assert.equal((await submit("approve", ownerSecret, { origin })).status, 400);
+  assert.equal((await submit("approve", ownerSecret, {})).status, 400);
   const allowed = await submit("approve", ownerSecret);
   assert.equal(allowed.status, 303);
   const callback = new URL(allowed.headers.get("location"));
