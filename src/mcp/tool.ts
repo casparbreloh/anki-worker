@@ -1,5 +1,5 @@
 import type { Schema } from "effect";
-import type { Database } from "./snapshot.ts";
+import type { Database } from "../sqlite.ts";
 
 interface CollectionTool<S extends Schema.Top> {
   readonly description: string;

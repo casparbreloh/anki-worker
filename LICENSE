@@ -668,7 +668,7 @@ under AGPL-3.0-or-later. The SQLite engine in public/sqlite.wasm comes from
 @sqlite.org/sqlite-wasm. SQLite is dedicated to the public domain.
 
 src/unicase.ts includes case-folding data from unicase 2.6.0.
-src/chunks.ts includes the named HTML entity table from htmlescape 0.3.1 by Viktor Dahl.
+src/sync/chunks.ts includes the named HTML entity table from htmlescape 0.3.1 by Viktor Dahl.
 These portions are used under the MIT license.
 
 Copyright (c) 2014-2017 Sean McArthur

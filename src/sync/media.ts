@@ -8,7 +8,7 @@ import {
   validateMediaFilename,
   zipFilesForDownload,
 } from "./media-zip.ts";
-import type { MediaTool } from "./tool.ts";
+import type { MediaTool } from "../mcp/tool.ts";
 import { reject, SyncError } from "./protocol.ts";
 
 const metaKey = "media/meta";

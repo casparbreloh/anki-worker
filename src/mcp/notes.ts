@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { Schema } from "effect";
-import { normalizeField, prepareNote, stripHtmlPreservingMediaFilenames } from "./chunks.ts";
-import { normalizeTagName, registerTag } from "./changes.ts";
-import * as P from "./proto.ts";
-import type { Database, SqlValue } from "./snapshot.ts";
+import { normalizeField, prepareNote, stripHtmlPreservingMediaFilenames } from "../sync/chunks.ts";
+import { normalizeTagName, registerTag } from "../sync/changes.ts";
+import * as P from "../protobuf.ts";
+import type { Database, SqlValue } from "../sqlite.ts";
 import { defineTool } from "./tool.ts";
-import { compareUnicase } from "./unicase.ts";
+import { compareUnicase } from "../unicase.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();

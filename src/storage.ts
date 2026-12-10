@@ -1,5 +1,5 @@
-import { maxPayloadBytes, reject } from "./protocol.ts";
-import type { metadata } from "./snapshot.ts";
+import { maxPayloadBytes, reject } from "./sync/protocol.ts";
+import type { metadata } from "./sqlite.ts";
 
 type Meta = ReturnType<typeof metadata>;
 interface Manifest {

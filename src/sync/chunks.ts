@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import { Schema } from "effect";
-import type { Database, SqlValue } from "./snapshot.ts";
+import type { Database, SqlValue } from "../sqlite.ts";
 
 const chunkSize = 250;
 

@@ -144,7 +144,7 @@ test("native sync", async () => {
         });
         assert.equal(response.status, 409);
       }
-      await run("uv", ["run", "--script", "test/client.py", phase, url, directory], {
+      await run("uv", ["run", "--script", "test/sync_client.py", phase, url, directory], {
         ANKI_SECRET: secret,
       });
       if (phase === "sync") await checkInterruptedSync(url);

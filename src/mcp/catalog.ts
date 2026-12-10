@@ -1,9 +1,9 @@
 import { BinaryReader } from "@bufbuild/protobuf/wire";
 import { Schema } from "effect";
-import { blob, fixDeckConfig, nativeDeckName } from "./changes.ts";
+import { blob, fixDeckConfig, nativeDeckName } from "../sync/changes.ts";
 import { clozeFieldNames, parseTemplate, type Node as TemplateNode } from "./notes.ts";
-import * as P from "./proto.ts";
-import type { Database, SqlValue } from "./snapshot.ts";
+import * as P from "../protobuf.ts";
+import type { Database, SqlValue } from "../sqlite.ts";
 import { defineTool } from "./tool.ts";
 
 const nowSecs = () => Math.floor(Date.now() / 1000);

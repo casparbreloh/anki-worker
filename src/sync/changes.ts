@@ -1,8 +1,8 @@
 import { Schema } from "effect";
 import { parseSyncJson, stringifySyncJson } from "./json.ts";
-import * as P from "./proto.ts";
+import * as P from "../protobuf.ts";
 import { reject } from "./protocol.ts";
-import type { Database, SqlValue } from "./snapshot.ts";
+import type { Database, SqlValue } from "../sqlite.ts";
 
 type Json = unknown;
 type JsonObject = Record<string, Json>;
